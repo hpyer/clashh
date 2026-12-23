@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "com.clashh.app",
+    "bundleName": "cn.hpyer.clashh",
     "vendor": "clashh",
     "versionCode": 1000011,
     "versionName": "0.2.0",
