@@ -78,15 +78,33 @@ cd "$SCRIPT_DIR"
 # The platform supplies a documented VPN virtual-interface descriptor, not a
 # socket to probe. Keep the adaptation scoped to this OHOS build and never
 # change the module cache, external dependency lockfiles or system permissions.
-OVERLAY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/clashh-ohos-tun.XXXXXX")"
-trap 'rm -rf -- "$OVERLAY_DIR"' EXIT
+TMP_BASE="${TMPDIR:-/tmp}"
+OVERLAY_DIR="$(mktemp -d "${TMP_BASE%/}/clashh-ohos-tun.XXXXXX")"
+trap 'chmod -R u+w -- "$OVERLAY_DIR" 2>/dev/null || true; rm -rf -- "$OVERLAY_DIR"' EXIT
 GVisorDir="$("$GO_OHOS" list -m -f '{{.Dir}}' github.com/metacubex/gvisor)"
 SingTunDir="$("$GO_OHOS" list -m -f '{{.Dir}}' github.com/metacubex/sing-tun)"
 MihomoDir="$("$GO_OHOS" list -m -f '{{.Dir}}' github.com/metacubex/mihomo)"
-python3 "$SCRIPT_DIR/prepare_ohos_tun_overlay.py" "$GVisorDir" "$SingTunDir" "$OVERLAY_DIR" "$MihomoDir"
+# Go 1.25+ forbids -overlay replacements under GOMODCACHE. Stage temporary
+# copies in OVERLAY_DIR and redirect them via a temporary go.work without
+# modifying go.mod, go.sum, or the module cache.
+cp -R "$GVisorDir" "$OVERLAY_DIR/gvisor"
+cp -R "$SingTunDir" "$OVERLAY_DIR/sing-tun"
+cat > "$OVERLAY_DIR/go.work" <<EOF
+go 1.20
+
+use "$SCRIPT_DIR"
+
+replace (
+	github.com/metacubex/gvisor => "$OVERLAY_DIR/gvisor"
+	github.com/metacubex/sing-tun => "$OVERLAY_DIR/sing-tun"
+)
+EOF
+GVisorWorkDir="$(GOWORK="$OVERLAY_DIR/go.work" "$GO_OHOS" list -m -f '{{.Dir}}' github.com/metacubex/gvisor)"
+SingTunWorkDir="$(GOWORK="$OVERLAY_DIR/go.work" "$GO_OHOS" list -m -f '{{.Dir}}' github.com/metacubex/sing-tun)"
+python3 "$SCRIPT_DIR/prepare_ohos_tun_overlay.py" "$GVisorWorkDir" "$SingTunWorkDir" "$OVERLAY_DIR" "$MihomoDir"
 
 # -tags "ohos with_gvisor" 与发行版预编译内核一致；-gcflags 亦保持一致以便对照回溯。
-"$GO_OHOS" build -overlay "$OVERLAY_DIR/overlay.json" -buildmode c-shared \
+GOWORK="$OVERLAY_DIR/go.work" "$GO_OHOS" build -overlay "$OVERLAY_DIR/overlay.json" -buildmode c-shared \
   -tags "ohos with_gvisor" \
   -gcflags "all=-N -l" \
   -ldflags "-X main.Version=$CORE_VERSION" \
