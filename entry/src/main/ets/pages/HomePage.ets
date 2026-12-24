@@ -1,15 +1,13 @@
-import { showClashToast } from '../common/ClashPopup';
+import { showClashToast, showClashDialog } from '../common/ClashPopup';
 // HomePage：首页（仪表盘）
-// 品牌与连接 → 流量总览（实时与本月）→ 代理模式与节点。
+// 品牌与当前网络 IP → 主连接与实时速率 → 本月流量摘要 → 代理模式与节点。
 
 import { HomeViewModel, HomeState } from '../viewmodel/HomeViewModel';
 import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
 import { immersiveRootTitle, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
 import { BreakpointFunction2D } from '../common/breakpoint/BreakPointSystem2D';
 import { ExitChecker, ExitCheckState } from '../service/ExitIp';
-import { IpCheck } from '../components/IpCheck';
 import { HomeProxySection } from '../components/HomeProxySection';
-import { ProfileMonthlyTrafficSection } from '../components/ProfileMonthlyTrafficCard';
 import { common } from '@kit.AbilityKit';
 import { backgroundKeeper } from '../service/BackgroundKeeper';
 import { recoverVpnIfNeeded } from '../service/VpnRecovery';
@@ -61,6 +59,8 @@ export struct HomePage {
   @StorageProp('ClashH.autoCheckExitIp') @Watch('onAutoCheckChanged') autoCheckExitIp: boolean = false;
   private checker: ExitChecker = new ExitChecker();
   @State private ipResult: ExitCheckState = new ExitCheckState();
+  private initialIpChecked: boolean = false;
+  private autoIpTimer: number = -1;
   private vm: HomeViewModel = new HomeViewModel();
   /** 普通核对只在后台执行，只有实际重连才占用连接按钮。 */
   private recoveryCheckInFlight: boolean = false;
@@ -82,7 +82,8 @@ export struct HomePage {
   aboutToAppear(): void {
     this.checker.onChange = (result: ExitCheckState) => { this.ipResult = result; };
     this.vm.onStateChange = (s: HomeState) => {
-      if (s.connected !== this.state.connected) this.checker.reset();
+      const wasConnected = this.state.connected;
+      if (s.connected !== wasConnected) this.checker.reset();
       // 错误属于发起连接时的配置；删除/切换后不能继续显示旧配置的失败。
       if (s.connected || s.currentProfile !== this.state.currentProfile || s.currentProfile.length === 0) this.connectError = '';
       this.state = {
@@ -92,6 +93,15 @@ export struct HomePage {
         up: s.up, down: s.down, upTotal: s.upTotal, downTotal: s.downTotal,
         currentNode: s.currentNode, currentProfile: s.currentProfile, version: s.version
       };
+      if (!this.state.checking) {
+        if (!this.initialIpChecked) {
+          this.initialIpChecked = true;
+          this.scheduleAutoIpCheck(200);
+        } else if (s.connected !== wasConnected) {
+          // 开启连接后等待 TUN 与本地代理端口就绪再通过代理查询；关闭连接后等待路由恢复再重新获取。
+          this.scheduleAutoIpCheck(900);
+        }
+      }
     };
     if (this.active && this.appForeground) {
       this.startVisibleUpdates();
@@ -99,6 +109,22 @@ export struct HomePage {
     if (this.appForeground) {
       this.recoverIfNeeded();
     }
+  }
+
+  private async runIpCheck(backup: boolean): Promise<void> {
+    await this.checker.run(backup, I18n.t('ip_lang') === 'en');
+  }
+
+  private scheduleAutoIpCheck(delayMs: number): void {
+    if (this.autoIpTimer !== -1) {
+      clearTimeout(this.autoIpTimer);
+      this.autoIpTimer = -1;
+    }
+    this.autoIpTimer = setTimeout(() => {
+      this.autoIpTimer = -1;
+      if (!this.appForeground) return;
+      void this.runIpCheck(false);
+    }, delayMs);
   }
 
   /**
@@ -152,6 +178,10 @@ export struct HomePage {
   }
 
   aboutToDisappear(): void {
+    if (this.autoIpTimer !== -1) {
+      clearTimeout(this.autoIpTimer);
+      this.autoIpTimer = -1;
+    }
     this.checker.reset();
     this.stopVisibleUpdates();
   }
@@ -367,15 +397,97 @@ export struct HomePage {
     return (b / 1024 / 1024 / 1024).toFixed(2) + ' GB';
   }
 
+  private showIpDetails(): void {
+    const info = this.ipResult.info;
+    if (!info) return;
+    const mode = this.routeMode === 'global' ? 'proxy_mode_global' :
+      this.routeMode === 'direct' ? 'proxy_mode_direct' : 'proxy_mode_rule';
+    const lines = [
+      I18n.t('ip_location', info.location || I18n.t('ip_unknown_place')),
+      'IPv4  ' + info.ip,
+      I18n.t('ip_operator', info.isp || '—'),
+      'ASN  ' + (info.asn || '—'),
+      I18n.t('ip_mode', I18n.t(mode)),
+      I18n.t('ip_time', this.ipResult.checked),
+      I18n.t('ip_source', this.ipResult.backup ? 'checkip.amazonaws.com' : 'ipwho.is'),
+      '', I18n.t('ip_scope')
+    ];
+    showClashDialog(this.getUIContext(), {
+      title: $r('app.string.ip_details'),
+      message: lines.join('\n'),
+      buttons: [
+        { text: $r('app.string.ip_again'), color: $r('app.color.brand_text') },
+        { text: $r('app.string.common_close'), color: '#666666' }
+      ]
+    }).then((res) => {
+      if (res.index === 0) {
+        void this.runIpCheck(this.ipResult.backup);
+      }
+    }).catch(() => {});
+  }
+
+  private onHeaderIpClick(): void {
+    if (this.ipResult.busy) return;
+    if (this.ipResult.info) {
+      this.showIpDetails();
+      return;
+    }
+    const useBackup = this.ipResult.failed ? !this.ipResult.backup : false;
+    void this.runIpCheck(useBackup);
+  }
+
   @Builder
   private BrandTitle() {
     Row({ space: 10 }) {
-      Image($r('app.media.clashh_logo')).width(44).height(44).objectFit(ImageFit.Contain)
-      Column({ space: 4 }) {
-        Text('ClashH').fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('sys.color.font_primary'))
-        Text(this.state.currentProfile || $r('app.string.home_no_profile')).fontSize(13)
-          .fontColor($r('sys.color.font_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      Image($r('app.media.clashh_logo')).width(36).height(36).objectFit(ImageFit.Contain)
+      Text('ClashH')
+        .fontSize(21)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('sys.color.font_primary'))
+        .layoutWeight(1)
+      Row({ space: 5 }) {
+        if (this.ipResult.busy) {
+          LoadingProgress().width(14).height(14).color($r('app.color.brand_text'))
+          Text($r('app.string.ip_wait'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand_text'))
+            .maxLines(1)
+        } else if (this.ipResult.info) {
+          Text(this.ipResult.info.flag).fontSize(13).accessibilityLevel('no')
+          Text(this.ipResult.info.ip)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 140 })
+        } else if (this.ipResult.failed) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+            .fontSize(13)
+            .fontColor([$r('app.color.error')])
+          Text($r('app.string.ip_again'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.error'))
+            .maxLines(1)
+        } else {
+          SymbolGlyph($r('sys.symbol.globe_and_keyboard'))
+            .fontSize(13)
+            .fontColor([$r('app.color.brand_text')])
+          Text($r('app.string.ip_check'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand_text'))
+            .maxLines(1)
+        }
+      }
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(14)
+      .backgroundColor(this.ipResult.failed ? '#14E84026' : $r('app.color.button_container_background'))
+      .alignItems(VerticalAlign.Center)
+      .accessibilityText($r('app.string.ip_check'))
+      .onClick(() => this.onHeaderIpClick())
     }
     .width(PageWidth(this.widthBp, this.heightBp)).constraintSize({ maxWidth: 840 })
     .padding({ left: 16, right: 16 })
@@ -405,7 +517,7 @@ export struct HomePage {
         onGoConfig: () => this.onGoConfig(),
         onSelected: () => {
           if (this.state.connected && !this.state.connecting && !this.reconnecting) {
-            this.checker.onNodeChanged(this.autoCheckExitIp, I18n.t('ip_lang') === 'en');
+            this.checker.onNodeChanged(true, I18n.t('ip_lang') === 'en');
           }
         },
         onRoute: (exit: string, mode: string, key: string) => {
@@ -417,7 +529,7 @@ export struct HomePage {
         },
         overview: () => { this.HomeOverview(); },
         contentWidth: PageWidth(this.widthBp, this.heightBp),
-        topInset: ROOT_TITLE_HEIGHT + this.scrollInsets.top + 8,
+        topInset: ROOT_TITLE_HEIGHT + this.scrollInsets.top + 6,
         bottomInset: this.dockClearance + this.scrollInsets.bottom,
         onViewportChange: (area: Area) => { this.edgeToEdge.measureScroll(area); }
       })
@@ -426,98 +538,175 @@ export struct HomePage {
     .onAreaChange((_: Area, area: Area) => { this.edgeToEdge.measureSafe(area); })
   }
 
-  @Builder
-  private HomeOverview() {
-    Column({ space: 12 }) {
-      // 连接控制卡片（按钮 + 状态）
-      Row() {
-        Column({ space: 4 }) {
-          Text(this.state.connected ? (this.routeExit || $r('app.string.home_connected')) :
-            (this.state.currentProfile || $r('app.string.home_no_profile'))).fontSize(15).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.connectionStatus()).fontSize(11).fontColor($r('sys.color.font_secondary'))
-          if (!this.state.connected && !this.state.connecting && this.connectError.length > 0) {
-            Text(this.connectError).fontSize(11).fontColor($r('app.color.error'))
-              .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text($r('app.string.experience_connect_next')).fontSize(11)
-              .fontColor($r('sys.color.font_secondary'))
-          }
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.Center)
-        Button((this.state.connecting || this.reconnecting) ? $r('app.string.home_connecting') :
-          (this.needsConfig() ? $r('app.string.home_go_config') :
-            (this.state.connected ? $r('app.string.home_disconnect') : $r('app.string.home_connect'))))
-          .type(ButtonType.Capsule).height(36).fontSize(14).fontWeight(FontWeight.Medium)
-          .backgroundColor(this.state.connected ? $r('app.color.error') : $r('app.color.brand'))
-          .fontColor(Color.White).padding({ left: 20, right: 20 })
-          .enabled(!this.state.connecting && !this.reconnecting)
-          .onClick(() => this.onToggleConnect())
-      }
-      .padding(16).width('100%').borderRadius(16)
-      .backgroundColor($r('sys.color.comp_background_primary'))
-      .alignItems(VerticalAlign.Center)
+  private statusDotColor(): ResourceColor {
+    if (this.state.connecting || this.reconnecting || this.state.checking) {
+      return $r('app.color.warning');
+    }
+    return this.state.connected ? $r('app.color.success') : $r('sys.color.font_tertiary');
+  }
 
-      if (this.needsConfig() && !this.state.connecting && !this.reconnecting) {
-        Column({ space: 6 }) {
-          Text($r('app.string.experience_start_title')).fontSize(15).fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_primary'))
-          Text($r('app.string.experience_start_steps')).fontSize(13)
-            .fontColor($r('sys.color.font_secondary'))
-        }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
-          .backgroundColor($r('sys.color.comp_background_primary')).borderRadius(16)
-      }
+  private heroBadgeBg(): ResourceColor {
+    if (this.state.connecting || this.reconnecting || this.state.checking) {
+      return '#1FFFBF52';
+    }
+    return this.state.connected ? '#1A1B8A5A' : '#14477EFF';
+  }
 
-      IpCheck({ mode: this.routeMode, result: this.ipResult,
-        check: (backup: boolean) => { void this.checker.run(backup, I18n.t('ip_lang') === 'en'); } })
-      this.TrafficCard()
-
-    }.width('100%')
+  private heroIconColor(): Resource {
+    if (this.state.connecting || this.reconnecting || this.state.checking) {
+      return $r('app.color.warning');
+    }
+    return this.state.connected ? $r('app.color.success') : $r('app.color.brand');
   }
 
   @Builder
-  private TrafficCard() {
+  private HomeOverview() {
     Column({ space: 10 }) {
-      Row({ space: 4 }) {
-        Text($r('app.string.home_traffic'))
-          .fontSize(17).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        // 资源对象不能直接和字符串拼接（会变成 [object Object]），标题与数值分开渲染。
-        Text($r('app.string.home_session_total'))
-          .fontSize(11).fontColor($r('sys.color.font_secondary'))
-          .maxLines(1)
-        Text(this.formatBytes(this.state.connected && this.traffic.connected ? this.traffic.sessionUp + this.traffic.sessionDown : 0))
-          .fontSize(11).fontColor($r('sys.color.font_secondary'))
-          .maxLines(1)
-      }.width('100%').alignItems(VerticalAlign.Center)
-      Row() {
-        Column({ space: 4 }) {
-          Text(this.formatSpeed(this.state.connected ? this.traffic.up : 0))
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.speed_up_icon'))
-            .maxLines(1)
-          Text($r('app.string.home_upload'))
-            .fontSize(11).fontColor($r('sys.color.font_secondary'))
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Column({ space: 4 }) {
-          Text(this.formatSpeed(this.state.connected ? this.traffic.down : 0))
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.speed_down_icon'))
-            .maxLines(1)
-          Text($r('app.string.home_download'))
-            .fontSize(11).fontColor($r('sys.color.font_secondary'))
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      }.width('100%')
-      Divider().color($r('sys.color.comp_divider')).strokeWidth(1).margin({ top: 4, bottom: 4 })
-      ProfileMonthlyTrafficSection({
-        active: this.active && this.appForeground,
-        month: this.traffic.trafficMonth,
-        monthly: this.traffic.monthlyTraffic,
-        gaps: this.traffic.monthlyGaps
+      // 主连接与实时速率卡片：首屏核心控制与实时状态收拢在一处，释放首屏空间给模式与节点。
+      Column({ space: 14 }) {
+        Row({ space: 12 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.network_acceleration'))
+              .fontSize(20)
+              .fontColor([this.heroIconColor()])
+          }
+          .width(42)
+          .height(42)
+          .borderRadius(21)
+          .backgroundColor(this.heroBadgeBg())
+
+          Column({ space: 3 }) {
+            Row({ space: 6 }) {
+              Row()
+                .width(7)
+                .height(7)
+                .borderRadius(3.5)
+                .backgroundColor(this.statusDotColor())
+              Text(this.connectionStatus())
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.state.connected ? $r('app.color.success') : $r('sys.color.font_secondary'))
+            }
+            .alignItems(VerticalAlign.Center)
+
+            Text(this.state.currentProfile || $r('app.string.home_no_profile'))
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.font_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          .justifyContent(FlexAlign.Center)
+
+          Button((this.state.connecting || this.reconnecting) ? $r('app.string.home_connecting') :
+            (this.needsConfig() ? $r('app.string.home_go_config') :
+              (this.state.connected ? $r('app.string.home_disconnect') : $r('app.string.home_connect'))))
+            .type(ButtonType.Capsule)
+            .height(38)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .backgroundColor(this.state.connected ? $r('app.color.error') : $r('app.color.brand'))
+            .fontColor(Color.White)
+            .padding({ left: 20, right: 20 })
+            .enabled(!this.state.connecting && !this.reconnecting)
+            .onClick(() => this.onToggleConnect())
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        if (!this.state.connected && !this.state.connecting && this.connectError.length > 0) {
+          Column({ space: 3 }) {
+            Text(this.connectError)
+              .fontSize(12)
+              .fontColor($r('app.color.error'))
+              .maxLines(3)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text($r('app.string.experience_connect_next'))
+              .fontSize(11)
+              .fontColor($r('sys.color.font_secondary'))
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding(10)
+          .borderRadius(10)
+          .backgroundColor('#12E84026')
+        }
+
+        Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5)
+
+        // 实时上下行与本次连接总量（三栏紧凑排布）
+        Row({ space: 8 }) {
+          Column({ space: 2 }) {
+            Text($r('app.string.home_upload'))
+              .fontSize(11)
+              .fontColor($r('sys.color.font_tertiary'))
+            Text(this.formatSpeed(this.state.connected ? this.traffic.up : 0))
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.speed_up_icon'))
+              .maxLines(1)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 2 }) {
+            Text($r('app.string.home_download'))
+              .fontSize(11)
+              .fontColor($r('sys.color.font_tertiary'))
+            Text(this.formatSpeed(this.state.connected ? this.traffic.down : 0))
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('app.color.speed_down_icon'))
+              .maxLines(1)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 2 }) {
+            Text($r('app.string.home_session_total'))
+              .fontSize(11)
+              .fontColor($r('sys.color.font_tertiary'))
+              .maxLines(1)
+            Text(this.formatBytes(this.state.connected && this.traffic.connected ?
+              this.traffic.sessionUp + this.traffic.sessionDown : 0))
+              .fontSize(15)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.font_primary'))
+              .maxLines(1)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.End)
+        }
+        .width('100%')
+      }
+      .padding(16)
+      .width('100%')
+      .borderRadius(20)
+      .backgroundColor($r('sys.color.comp_background_primary'))
+      .border({
+        width: this.state.connected ? 1 : 0,
+        color: this.state.connected ? '#331B8A5A' : Color.Transparent
       })
-    }
-    .padding(16)
-    .width('100%')
-    .backgroundColor($r('sys.color.comp_background_primary'))
-    .borderRadius(16)
-    .alignItems(HorizontalAlign.Start)
+
+      if (this.needsConfig() && !this.state.connecting && !this.reconnecting) {
+        Column({ space: 6 }) {
+          Text($r('app.string.experience_start_title'))
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text($r('app.string.experience_start_steps'))
+            .fontSize(13)
+            .fontColor($r('sys.color.font_secondary'))
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding(16)
+        .backgroundColor($r('sys.color.comp_background_primary'))
+        .borderRadius(16)
+      }
+
+    }.width('100%')
   }
 }

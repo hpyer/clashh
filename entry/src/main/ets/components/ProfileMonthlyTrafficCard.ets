@@ -29,6 +29,7 @@ export struct ProfileMonthlyTrafficSection {
   @State profilesLoaded: boolean = false;
   @State totalBytes: number = 0;
   @State gapBytes: number = 0;
+  @State private expanded: boolean = false;
   private mounted: boolean = false;
   private reloadId: number = 0;
   private profiles: Profile[] = [];
@@ -116,39 +117,83 @@ export struct ProfileMonthlyTrafficSection {
   }
 
   build() {
-    Column({ space: 10 }) {
-      Row({ space: 12 }) {
-        Column({ space: 4 }) {
-          Text($r('app.string.profile_monthly_title'))
-            .fontSize(17).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
-          Text(this.month.length > 0 ? this.month : '—')
-            .fontSize(12).fontColor($r('sys.color.font_tertiary'))
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Text($r('app.string.profile_monthly_title'))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        if (this.month.length > 0) {
+          Text(this.month)
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(6)
+            .backgroundColor($r('app.color.button_container_background'))
+        }
+        Blank()
         if (this.month.length > 0) {
           Text(this.formatBytes(this.totalBytes))
-            .fontSize(22).fontWeight(FontWeight.Bold).fontColor($r('app.color.brand')).maxLines(1)
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.brand_text'))
+            .maxLines(1)
         }
-      }.width('100%')
-      if (this.month.length === 0) {
-        Text($r('app.string.profile_monthly_loading')).fontSize(13).fontColor($r('sys.color.font_secondary'))
-      } else if (this.rows.length === 0) {
-        Text($r('app.string.profile_monthly_empty')).fontSize(13).fontColor($r('sys.color.font_secondary'))
-      } else {
-        ForEach(this.rows, (row: MonthlyTrafficDisplayRow) => {
-          Row({ space: 10 }) {
-            Text(row.name).layoutWeight(1).fontSize(14).fontColor($r('sys.color.font_primary'))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.formatBytes(row.upload + row.download)).fontSize(14).fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary')).maxLines(1)
-          }.width('100%').constraintSize({ minHeight: 40 }).accessibilityGroup(true)
-        }, (row: MonthlyTrafficDisplayRow): string =>
-          row.profileId + ':' + row.name + ':' + row.known + ':' + row.upload + ':' + row.download)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('sys.color.font_tertiary')])
+          .rotate({ angle: this.expanded ? 90 : 0 })
       }
-      if (this.gapBytes > 0) {
-        Text($r('app.string.profile_monthly_gap_text', this.formatBytes(this.gapBytes)))
-          .fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      .width('100%')
+      .constraintSize({ minHeight: 28 })
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        this.expanded = !this.expanded;
+      })
+
+      if (this.expanded) {
+        Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5)
+        if (this.month.length === 0) {
+          Text($r('app.string.profile_monthly_loading'))
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+        } else if (this.rows.length === 0) {
+          Text($r('app.string.profile_monthly_empty'))
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+        } else {
+          Column({ space: 2 }) {
+            ForEach(this.rows, (row: MonthlyTrafficDisplayRow) => {
+              Row({ space: 10 }) {
+                Text(row.name)
+                  .layoutWeight(1)
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.formatBytes(row.upload + row.download))
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_secondary'))
+                  .maxLines(1)
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 34 })
+              .accessibilityGroup(true)
+            }, (row: MonthlyTrafficDisplayRow): string =>
+              row.profileId + ':' + row.name + ':' + row.known + ':' + row.upload + ':' + row.download)
+          }
+          .width('100%')
+        }
+        if (this.gapBytes > 0) {
+          Text($r('app.string.profile_monthly_gap_text', this.formatBytes(this.gapBytes)))
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        Text($r('app.string.profile_monthly_reset'))
+          .fontSize(11)
+          .fontColor($r('sys.color.font_tertiary'))
       }
-      Text($r('app.string.profile_monthly_reset')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
     }
     .width('100%').alignItems(HorizontalAlign.Start)
   }
