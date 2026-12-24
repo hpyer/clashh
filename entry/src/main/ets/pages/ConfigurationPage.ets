@@ -1035,7 +1035,7 @@ export struct ConfigurationPage {
     if (legacy !== null && legacy.length > 1) {
       return I18n.t('share_import_desc', Number(legacy[1]));
     }
-    return desc || this.profileTypeText(profile) + ' · ' + this.updatedText(profile);
+    return desc || I18n.t('config_detail_updated') + ' ' + this.updatedText(profile);
   }
 
   profileTypeText(profile: Profile): string {

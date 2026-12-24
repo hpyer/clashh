@@ -2212,7 +2212,7 @@
     },
     {
       "name": "subscription_last_check",
-      "value": "Checked %s · %s"
+      "value": "Last checked %s · %s"
     },
     {
       "name": "subscription_result_never",

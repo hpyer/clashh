@@ -2212,7 +2212,7 @@
     },
     {
       "name": "subscription_last_check",
-      "value": "检查 %s · %s"
+      "value": "最后检查 %s · %s"
     },
     {
       "name": "subscription_result_never",
