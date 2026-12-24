@@ -53,7 +53,8 @@ export class HomeProxyListDataSource implements IDataSource {
   }
 
   update(groups: ProxyGroup[], proxies: Record<string, Proxy>, expanded: Set<string>, testingGroup: string,
-    delayOf: (name: string) => DelayDisplay, routes?: Map<string, GroupRoute>): void {
+    delayOf: (name: string) => DelayDisplay, routes?: Map<string, GroupRoute>,
+    includeGroupDelay: boolean = false): void {
     const next: HomeProxyListRow[] = [row('overview'), row('mode'), row('intro')];
     const delayCache: Map<string, DelayDisplay> = new Map();
     for (let g = 0; g < groups.length; g++) {
@@ -66,6 +67,19 @@ export class HomeProxyListDataSource implements IDataSource {
       header.current = group.now ?? '--';
       header.expanded = open;
       header.testing = testingGroup === group.name;
+      if (includeGroupDelay) {
+        const target = header.route?.exit || group.now || '';
+        if (target.length > 0 && target !== '--' && target !== 'DIRECT' && target !== 'REJECT' &&
+          target !== 'REJECT-DROP' && target !== 'PASS') {
+          let display = delayCache.get(target);
+          if (display === undefined) {
+            display = delayOf(target);
+            delayCache.set(target, display);
+          }
+          header.delayState = display.state;
+          header.delay = display.value;
+        }
+      }
       header.first = g === 0;
       header.last = g === groups.length - 1 && (!open || group.all.length === 0);
       next.push(header);

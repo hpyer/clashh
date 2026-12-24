@@ -678,6 +678,7 @@ export class ProxyViewModel {
         this.delayBook.reset();
         this.syncTesting();
         this.testingGroup = '';
+        this.testingAll = false;
         this.groups = [];
         this.proxies = {};
         this.expanded.clear();
@@ -847,16 +848,81 @@ export class ProxyViewModel {
 
   /** 批量测速（组内全部节点） */
   testingGroup: string = '';
+  /** 一键测速全部可见代理组 */
+  testingAll: boolean = false;
 
   async testGroup(group: ProxyGroup): Promise<void> {
     // 进入测速状态，界面把按钮换成转圈；重复点击被忽略。
-    if (this.testingGroup.length > 0) return;
+    if (this.testingGroup.length > 0 || this.testingAll) return;
     this.testingGroup = group.name;
     const names: string[] = group.all.slice();
+    await this.runBatchDelay(names);
+    this.testingGroup = '';
+    this.notify();
+    try {
+      await this.queryGroups();
+    } catch (error) {
+      console.warn('[ProxyViewModel] 批量测速后刷新失败: ' + (error as Error).message);
+    }
+    this.notify();
+  }
+
+  /** 轻量探测指定节点列表（用于首页自动测出各可见代理组当前出口的延迟，不阻塞手动测速）。 */
+  async testNodes(names: string[]): Promise<void> {
+    if (names.length === 0 || this.testingGroup.length > 0 || this.testingAll) return;
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < names.length; i++) {
+      const n = names[i];
+      if (n.length > 0 && !seen.has(n)) {
+        seen.add(n);
+        unique.push(n);
+      }
+    }
+    if (unique.length === 0) return;
+    await this.runBatchDelay(unique);
+    this.notify();
+    try {
+      await this.queryGroups();
+    } catch (error) {
+      console.warn('[ProxyViewModel] 自动探测后刷新失败: ' + (error as Error).message);
+    }
+    this.notify();
+  }
+
+  /** 一键测速全部可见代理组（节点去重，避免重复测同一节点）。 */
+  async testAllGroups(groups: ProxyGroup[]): Promise<void> {
+    if (this.testingGroup.length > 0 || this.testingAll) return;
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (let g = 0; g < groups.length; g++) {
+      const list = groups[g].all;
+      for (let i = 0; i < list.length; i++) {
+        const name = list[i];
+        if (!seen.has(name)) {
+          seen.add(name);
+          names.push(name);
+        }
+      }
+    }
+    if (names.length === 0) return;
+    this.testingAll = true;
+    await this.runBatchDelay(names);
+    this.testingAll = false;
+    this.notify();
+    try {
+      await this.queryGroups();
+    } catch (error) {
+      console.warn('[ProxyViewModel] 全部测速后刷新失败: ' + (error as Error).message);
+    }
+    this.notify();
+  }
+
+  private async runBatchDelay(names: string[]): Promise<void> {
     const token = this.delayBook.beginMany(names);
     this.syncTesting();
     this.notify();
-    // 整组可能要几十秒，期间轮询 history，节点测完一个就显示一个。
+    // 整批可能要几十秒，期间轮询 history，节点测完一个就显示一个。
     this.startPolling();
     try {
       const timeout = batchHealthCheckTimeoutMs(names.length);
@@ -874,14 +940,6 @@ export class ProxyViewModel {
     }
     this.syncTesting();
     this.stopPolling();
-    this.testingGroup = '';
-    this.notify();
-    try {
-      await this.queryGroups();
-    } catch (error) {
-      console.warn('[ProxyViewModel] 批量测速后刷新失败: ' + (error as Error).message);
-    }
-    this.notify();
   }
 
   /** 批量结果按 group.all 顺序回填；只有已采纳的结果才写入。 */
@@ -1016,8 +1074,24 @@ export class ProxyViewModel {
     this.proxies = proxyMap;
     this.matchTarget = data.matchTarget ?? '';
     this.mode = data.mode ?? this.mode;
-    this.groups = Object.values(proxyMap)
+    const rawGroups = Object.values(proxyMap)
       .filter((proxy: Proxy) => isProxyGroup(proxy.type))
       .map((proxy: Proxy) => proxy as ProxyGroup);
+    // mihomo 的 GLOBAL.all 保留了配置文件中 proxy-groups 的声明顺序；按此顺序还原配置原序。
+    const globalProxy = proxyMap['GLOBAL'] as ProxyGroup | undefined;
+    const globalAll: string[] = (globalProxy !== undefined && Array.isArray(globalProxy.all)) ? globalProxy.all : [];
+    if (globalAll.length > 0) {
+      const order = new Map<string, number>();
+      for (let i = 0; i < globalAll.length; i++) {
+        order.set(globalAll[i], i);
+      }
+      const fallbackStart = globalAll.length;
+      rawGroups.sort((a: ProxyGroup, b: ProxyGroup) => {
+        const ia = order.has(a.name) ? (order.get(a.name) as number) : fallbackStart;
+        const ib = order.has(b.name) ? (order.get(b.name) as number) : fallbackStart;
+        return ia - ib;
+      });
+    }
+    this.groups = rawGroups;
   }
 }

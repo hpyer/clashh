@@ -1,5 +1,10 @@
 {
   "string": [
+    { "name": "proxy_test_all", "value": "全部测速" },
+    { "name": "proxy_show_hidden", "value": "隐藏组" },
+    { "name": "config_section_profiles", "value": "配置文件" },
+    { "name": "config_section_providers", "value": "代理供应商" },
+    { "name": "config_provider_nodes", "value": "%d 个节点" },
     { "name": "ip_details", "value": "IP 检测详情" },
     { "name": "ip_location", "value": "归属地  %s" },
     { "name": "ip_time", "value": "检测时间  %s" },

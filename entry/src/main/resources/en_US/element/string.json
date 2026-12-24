@@ -1,5 +1,10 @@
 {
   "string": [
+    { "name": "proxy_test_all", "value": "Test all" },
+    { "name": "proxy_show_hidden", "value": "Hidden" },
+    { "name": "config_section_profiles", "value": "Profiles" },
+    { "name": "config_section_providers", "value": "Proxy providers" },
+    { "name": "config_provider_nodes", "value": "%d nodes" },
     { "name": "ip_details", "value": "IP check details" },
     { "name": "ip_location", "value": "Location  %s" },
     { "name": "ip_time", "value": "Checked at  %s" },

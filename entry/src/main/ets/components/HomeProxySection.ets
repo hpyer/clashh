@@ -7,10 +7,10 @@ import { showClashToast } from '../common/ClashPopup';
 
 import { ProxyViewModel } from '../viewmodel/ProxyViewModel';
 import { HomeProxyListDataSource, HomeProxyListRow } from '../viewmodel/HomeProxyListDataSource';
-import { mainProxyPlan } from '../viewmodel/MainProxyPlan';
+import { mainProxyPlan, GroupRoute } from '../viewmodel/MainProxyPlan';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
-import { I18n } from 'proxy_core';
+import { I18n, ProxyGroup } from 'proxy_core';
 import { groupDisplayName } from '../service/ShareLinkModel';
 
 // 延迟着色阈值（ms），与原代理页保持一致。
@@ -64,8 +64,15 @@ export struct HomeProxySection {
   @State error: string = '';
   @State hasProfile: boolean = false;
   @State groupCount: number = 0;
+  @State hiddenGroupCount: number = 0;
+  @State showHiddenGroups: boolean = false;
+  @State testingAll: boolean = false;
   @State mode: string = 'rule';
   @State private switching: boolean = false;
+  private visibleGroups: ProxyGroup[] = [];
+  /** 记录各节点最近一次自动探测时间，用于陈旧(stale)后自动刷新且避免短时间内重复触发。 */
+  private lastAutoProbeAt: Map<string, number> = new Map();
+  private lastAutoProbeProfile: string = '';
 
   aboutToAppear(): void {
     this.vm.onChange = () => {
@@ -137,21 +144,77 @@ export struct HomeProxySection {
         this.pinStore = undefined;
       }
     }
-    const plan = mainProxyPlan(this.vm.groups, this.vm.proxies, this.vm.mode, this.pin, this.vm.matchTarget);
-    this.groupCount = plan.groups.length;
+    const hiddenCount = this.vm.groups.filter((g) => g.hidden === true && g.name !== 'GLOBAL').length;
+    this.hiddenGroupCount = hiddenCount;
+    this.testingAll = this.vm.testingAll;
+    const candidateGroups = this.showHiddenGroups
+      ? this.vm.groups
+      : this.vm.groups.filter((g) => g.hidden !== true || g.name === 'GLOBAL');
+    const plan = mainProxyPlan(candidateGroups, this.vm.proxies, this.vm.mode, '', this.vm.matchTarget);
+    // 规则模式严格按配置文件顺序展示代理组，不做置顶重排；全局模式沿用 GLOBAL 链路。
+    const displayGroups = this.vm.mode === 'rule'
+      ? candidateGroups.filter((g) => g.name !== 'GLOBAL')
+      : plan.groups;
+    this.visibleGroups = displayGroups;
+    this.groupCount = displayGroups.length;
     const root = plan.routes.get(plan.main);
     const exit = this.vm.mode === 'direct' ? 'DIRECT' : (root?.exit ?? '');
     const choices = this.vm.groups.map((g) => JSON.stringify([g.name, g.now ?? ''])).sort();
     this.onRoute(exit, this.vm.mode, JSON.stringify([this.pinKey, this.vm.mode, ...choices]));
     this.mode = this.vm.mode;
     const now = Date.now();
-    this.rows.update(plan.groups, this.vm.proxies, this.vm.expanded, this.vm.testingGroup,
-      (name: string) => this.vm.delayDisplay(name, now), plan.routes);
+    this.rows.update(displayGroups, this.vm.proxies, this.vm.expanded, this.vm.testingGroup,
+      (name: string) => this.vm.delayDisplay(name, now), plan.routes, true);
+    this.autoProbeVisibleExits(displayGroups, plan.routes, now);
+  }
+
+  /** 进入首页、切回前台或延迟过期(stale)时，自动刷新可见代理组当前出口的延迟。 */
+  private autoProbeVisibleExits(groups: ProxyGroup[], routes: Map<string, GroupRoute>, now: number): void {
+    if (!this.active || this.vm.mode === 'direct' || groups.length === 0 ||
+      this.vm.testingGroup.length > 0 || this.vm.testingAll) {
+      return;
+    }
+    if (this.lastAutoProbeProfile !== this.vm.profileKey) {
+      this.lastAutoProbeProfile = this.vm.profileKey;
+      this.lastAutoProbeAt.clear();
+    }
+    const targets: string[] = [];
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      const route = routes.get(g.name);
+      const target = (route?.exit && route.exit.length > 0) ? route.exit : (g.now ?? '');
+      if (target.length === 0 || target === '--' || target === 'DIRECT' || target === 'REJECT' ||
+        target === 'REJECT-DROP' || target === 'PASS') {
+        continue;
+      }
+      const display = this.vm.delayDisplay(target, now);
+      if (display.state === 'unknown' || display.state === 'stale') {
+        const lastAt = this.lastAutoProbeAt.get(target) ?? 0;
+        if (now - lastAt >= 60 * 1000) {
+          this.lastAutoProbeAt.set(target, now);
+          targets.push(target);
+        }
+      }
+    }
+    if (targets.length > 0) {
+      void this.vm.testNodes(targets);
+    }
   }
 
   private testGroup(name: string): void {
     const group = this.vm.groups.find((item) => item.name === name);
     if (group !== undefined) void this.vm.testGroup(group);
+  }
+
+  private testAllGroups(): void {
+    if (this.visibleGroups.length > 0) {
+      void this.vm.testAllGroups(this.visibleGroups);
+    }
+  }
+
+  private toggleShowHidden(): void {
+    this.showHiddenGroups = !this.showHiddenGroups;
+    this.syncViewState();
   }
 
   private async selectProxy(groupName: string, proxyName: string): Promise<void> {
@@ -196,21 +259,26 @@ export struct HomeProxySection {
     return row.delay + 'ms' + (row.delayState === 'stale' ? this.getStr('app.string.home_delay_stale') : '');
   }
 
-  /** 节点图标（按类型，与原代理页一致）。 */
-  nodeIcon(type: string): string {
+  /** 节点协议简写标签（替代杂乱 emoji，保持统一克制的视觉语言）。 */
+  nodeProtocolTag(type: string): string {
     const map: Record<string, string> = {
-      'Shadowsocks': '🛰️',
-      'Vmess': '🔮',
-      'Vless': '💠',
-      'Trojan': '🐴',
-      'Hysteria': '🌀',
-      'Hysteria2': '🌀',
-      'Tuic': '⚡',
-      'WireGuard': '🔒',
-      'Direct': '🌐',
-      'Reject': '🚫'
+      'Shadowsocks': 'SS',
+      'ShadowsocksR': 'SSR',
+      'Vmess': 'VMess',
+      'Vless': 'VLESS',
+      'Trojan': 'Trojan',
+      'Hysteria': 'HY',
+      'Hysteria2': 'HY2',
+      'Tuic': 'TUIC',
+      'WireGuard': 'WG',
+      'AnyTLS': 'AnyTLS',
+      'Direct': 'DIRECT',
+      'Reject': 'REJECT',
+      'Selector': 'GROUP',
+      'URLTest': 'AUTO',
+      'Fallback': 'FALLBACK'
     };
-    return map[type] ?? '📡';
+    return map[type] ?? (type.length > 0 ? type.substring(0, 6).toUpperCase() : 'NODE');
   }
 
   /** 模式文案（复用代理页文案资源）。 */
@@ -260,7 +328,9 @@ export struct HomeProxySection {
           } else if (row.kind === 'mode') {
             this.ModeRow()
           } else if (row.kind === 'intro') {
-            this.ProxyIntro()
+            if (this.mode !== 'direct') {
+              this.ProxyIntro()
+            }
           } else if (row.kind === 'group') {
             this.GroupHeader(row)
           } else {
@@ -270,8 +340,8 @@ export struct HomeProxySection {
         .width('100%')
         .padding({ top: row.kind === 'overview' ? this.topInset : 0,
           bottom: row.kind === 'overview' ? 12 : (row.kind === 'mode' ? 10 : 0) })
-        .backgroundColor(row.kind === 'overview' || row.kind === 'mode' ? Color.Transparent :
-          $r('sys.color.comp_background_primary'))
+        .backgroundColor(row.kind === 'overview' || row.kind === 'mode' || (row.kind === 'intro' && this.mode === 'direct')
+          ? Color.Transparent : $r('sys.color.comp_background_primary'))
         .borderRadius({ topLeft: row.kind === 'intro' ? 16 : 0, topRight: row.kind === 'intro' ? 16 : 0,
           bottomLeft: row.last || (row.kind === 'intro' && this.groupCount === 0) ? 16 : 0,
           bottomRight: row.last || (row.kind === 'intro' && this.groupCount === 0) ? 16 : 0 })
@@ -290,32 +360,66 @@ export struct HomeProxySection {
 
   @Builder
   private ProxyIntro() {
-    Column() {
-      Text(this.modeHint())
-        .fontSize(11)
-        .fontColor($r('sys.color.font_secondary'))
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 14 })
-
-      // 当前订阅行，点击跳配置页管理。
+    Column({ space: 0 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.home_profile'))
-          .fontSize(12)
-          .fontColor($r('sys.color.font_secondary'))
-        Text(this.currentProfile || $r('app.string.home_no_profile'))
-          .fontSize(13)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor($r('sys.color.font_secondary'))
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(14)
-          .fontColor([$r('sys.color.font_secondary')])
+        Text($r('app.string.home_proxy_title'))
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        if (this.hiddenGroupCount > 0 && this.mode !== 'direct') {
+          Row({ space: 4 }) {
+            Text($r('app.string.proxy_show_hidden'))
+              .fontSize(11)
+              .fontWeight(this.showHiddenGroups ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.showHiddenGroups ? $r('app.color.brand_text') : $r('sys.color.font_secondary'))
+          }
+          .height(28)
+          .padding({ left: 10, right: 10 })
+          .borderRadius(14)
+          .backgroundColor(this.showHiddenGroups ? '#18477EFF' : $r('app.color.button_container_background'))
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => this.toggleShowHidden())
+        }
+        if (this.groupCount > 0 && this.mode !== 'direct') {
+          if (this.testingAll) {
+            Row({ space: 5 }) {
+              LoadingProgress().width(13).height(13).color($r('app.color.brand_text'))
+              Text($r('app.string.proxy_latency_testing'))
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.brand_text'))
+            }
+            .height(28)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(14)
+            .backgroundColor('#18477EFF')
+            .alignItems(VerticalAlign.Center)
+          } else {
+            Row({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.network_acceleration'))
+                .fontSize(13)
+                .fontColor([$r('app.color.brand_text')])
+              Text($r('app.string.proxy_test_all'))
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.brand_text'))
+            }
+            .height(28)
+            .padding({ left: 10, right: 10 })
+            .borderRadius(14)
+            .backgroundColor('#14477EFF')
+            .alignItems(VerticalAlign.Center)
+            .accessibilityText($r('app.string.proxy_test_all'))
+            .onClick(() => this.testAllGroups())
+          }
+        }
       }
-      .width('100%').padding({ left: 16, right: 16, top: 8, bottom: 12 })
-      .onClick(() => this.onGoConfig())
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+      .alignItems(VerticalAlign.Center)
 
-      Divider().color($r('sys.color.comp_divider')).strokeWidth(1)
+      Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5)
       if (this.loading || !this.active || this.switching) {
         Row({ space: 10 }) {
           LoadingProgress().width(20).height(20)
@@ -370,22 +474,25 @@ export struct HomeProxySection {
 
   @Builder
   private ModeRow() {
-    Row({ space: 10 }) {
+    Row({ space: 4 }) {
       ForEach(this.modes, (mode: string) => {
         Button(this.modeLabel(mode), { type: ButtonType.Normal })
           .layoutWeight(1)
-          .height(48)
-          .borderRadius(14)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.mode === mode ? Color.White : $r('sys.color.font_primary'))
-          .backgroundColor(this.mode === mode ? $r('app.color.brand') : $r('sys.color.comp_background_primary'))
+          .height(38)
+          .borderRadius(11)
+          .fontSize(14)
+          .fontWeight(this.mode === mode ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.mode === mode ? Color.White : $r('sys.color.font_secondary'))
+          .backgroundColor(this.mode === mode ? $r('app.color.brand') : Color.Transparent)
           .accessibilityChecked(this.mode === mode)
           .enabled(!this.switching && this.hasProfile && this.active)
           .onClick(() => { this.setMode(mode); })
       }, (m: string) => m)
     }
     .width('100%')
+    .padding(4)
+    .borderRadius(15)
+    .backgroundColor($r('sys.color.comp_background_primary'))
     .alignItems(VerticalAlign.Center)
   }
 
@@ -393,109 +500,100 @@ export struct HomeProxySection {
   private GroupHeader(row: HomeProxyListRow) {
     Column() {
       if (!row.first) {
-        Divider().color($r('sys.color.comp_divider')).strokeWidth(1)
-      }
-      if (row.route?.main) {
-        Row({ space: 8 }) {
-          Text(this.mode === 'global' ? $r('app.string.proxy_global_exit') : $r('app.string.proxy_main'))
-            .fontSize(13).fontWeight(FontWeight.Bold).fontColor($r('app.color.brand_text'))
-          if (this.mode === 'rule') {
-            Text(row.route?.pinned ? $r('app.string.proxy_pinned') : $r('app.string.proxy_auto'))
-              .fontSize(11).fontColor($r('sys.color.font_secondary'))
-            Blank()
-            Text($r('app.string.proxy_followers', row.route?.followers ?? 0))
-              .fontSize(11).fontColor($r('sys.color.font_secondary'))
-          }
-        }.width('100%').padding({ left: 14, right: 14, top: 12 })
+        Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5)
       }
       // 组头（点击展开/收起）
-      Row() {
-        Column({ space: 4 }) {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
           Text(groupDisplayName(row.group))
-            .fontSize(row.route?.main ? 16 : 14).fontWeight(FontWeight.Medium)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Row({ space: 4 }) {
-            if (row.route?.follows) {
-              Text($r('app.string.proxy_following')).fontSize(11).fontColor($r('app.color.brand_text'))
-            }
-            if (row.current !== '--' && row.current !== row.route?.exit && row.current !== 'undefined') {
-              Text(row.current + ' →').fontSize(11).fontColor($r('sys.color.font_secondary'))
+            if (row.current !== '--' && row.route?.exit && row.route.exit.length > 0 &&
+              row.current !== row.route.exit && row.current !== 'undefined') {
+              Text(row.current + ' →').fontSize(11).fontColor($r('sys.color.font_tertiary'))
                 .constraintSize({ maxWidth: '42%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }
-            Text(row.route?.dynamic ? $r('app.string.proxy_dynamic') : (row.route?.exit || '—'))
-              .fontSize(row.route?.main ? 14 : 12)
-              .fontColor(row.route?.main ? $r('app.color.brand_text') : $r('sys.color.font_secondary'))
-              .layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(row.route?.dynamic ? $r('app.string.proxy_dynamic') : (row.route?.exit || row.current || '—'))
+              .fontSize(12)
+              .fontColor($r('sys.color.font_secondary'))
+              .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }.width('100%')
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (row.route?.canPin) {
-          Button(row.route?.pinned ? $r('app.string.proxy_unpin') : $r('app.string.proxy_pin'))
-            .height(30).fontSize(12).padding({ left: 8, right: 8 }).margin({ right: 5 })
-            .fontColor($r('app.color.brand_text')).backgroundColor(Color.Transparent)
-            .onClick(() => {
-              this.markInnerClick();
-              void this.togglePin(row.group);
-            })
-        }
-        // 测速按钮：批量测速进行中时显示转圈（内层点击不触发组展开）。
-        if (row.testing) {
-          Row({ space: 5 }) {
-            LoadingProgress().width(14).height(14)
-              .color($r('sys.color.font_primary'))
-            Text($r('app.string.proxy_latency_testing'))
-              .fontSize(11)
-              .fontColor($r('sys.color.font_secondary'))
+
+        // 该组当前出口延迟；点击直接对该组测速，测速中显示转圈。
+        if (row.testing || row.delayState === 'testing') {
+          Stack({ alignContent: Alignment.Center }) {
+            LoadingProgress().width(14).height(14).color($r('app.color.brand_text'))
           }
-          .height(26)
+          .height(24)
           .padding({ left: 10, right: 10 })
-          .borderRadius(13)
-          .backgroundColor($r('app.color.button_container_background'))
-          .onClick(() => {
-            this.markInnerClick();
-          })
+          .borderRadius(12)
+          .backgroundColor('#14477EFF')
+          .accessibilityText($r('app.string.proxy_latency_testing'))
+          .onClick(() => { this.markInnerClick(); })
         } else {
-          Button($r('app.string.proxy_latency_test'))
-            .height(26)
+          Text(this.delayText(row))
             .fontSize(11)
-            .type(ButtonType.Capsule)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.delayColor(row))
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .borderRadius(12)
             .backgroundColor($r('app.color.button_container_background'))
-            .fontColor($r('sys.color.font_primary'))
+            .accessibilityText($r('app.string.proxy_latency_test'))
             .onClick(() => {
               this.markInnerClick();
               this.testGroup(row.group);
             })
         }
-        // 展开箭头
-        Text(row.expanded ? '▾' : '▸')
-          .fontSize(14)
-          .fontColor($r('sys.color.font_secondary'))
-          .margin({ left: 6 })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('sys.color.font_tertiary')])
+          .rotate({ angle: row.expanded ? 90 : 0 })
       }
       .width('100%')
-      .padding(12)
+      .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+      .alignItems(VerticalAlign.Center)
       .onClick(() => this.rowToggle(row.group))
 
-    }.width('100%').backgroundColor(row.route?.main ? '#10477EFF' : Color.Transparent)
+    }.width('100%')
   }
 
   /** 节点行：点行切换节点；点延迟只测该单个节点（不触发切换）。 */
   @Builder
   NodeRow(row: HomeProxyListRow) {
     Row({ space: 8 }) {
-      Text(this.nodeIcon(row.icon))
-        .fontSize(14)
+      Column()
+        .width(3)
+        .height(20)
+        .borderRadius(2)
+        .backgroundColor(row.selected ? $r('app.color.brand') : Color.Transparent)
+      Text(this.nodeProtocolTag(row.icon))
+        .fontSize(10)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(row.selected ? $r('app.color.brand_text') : $r('sys.color.font_tertiary'))
+        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+        .borderRadius(5)
+        .backgroundColor(row.selected ? '#18477EFF' : $r('app.color.button_container_background'))
       Text(row.name)
         .fontSize(13)
+        .fontWeight(row.selected ? FontWeight.Medium : FontWeight.Normal)
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor((row.selected) ? $r('app.color.brand') : $r('sys.color.font_primary'))
+        .fontColor(row.selected ? $r('app.color.brand_text') : $r('sys.color.font_primary'))
       if (row.testing) {
         LoadingProgress().width(14).height(14)
       } else {
         Text(this.delayText(row))
           .fontSize(11)
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.delayColor(row))
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .borderRadius(10)
+          .backgroundColor($r('app.color.button_container_background'))
           .onClick(() => {
             this.markInnerClick();
             this.vm.testDelay(row.name);
@@ -503,13 +601,15 @@ export struct HomeProxySection {
       }
       if (row.selected) {
         SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(15)
+          .fontSize(14)
           .fontColor([$r('app.color.brand')])
       }
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 9, bottom: 9 })
-    .backgroundColor((row.selected) ? $r('app.color.selected_background') : Color.Transparent)
+    .constraintSize({ minHeight: 44 })
+    .padding({ left: 10, right: 14, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor(row.selected ? $r('app.color.selected_background') : Color.Transparent)
     .onClick(() => {
       this.nodeSelect(row.group, row.name);
     })
