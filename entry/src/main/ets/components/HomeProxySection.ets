@@ -78,6 +78,8 @@ export struct HomeProxySection {
     this.vm.onChange = () => {
       this.syncViewState();
     };
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    void this.vm.hydrateFromCache(context);
     if (this.active) {
       this.refresh();
     }
@@ -170,7 +172,7 @@ export struct HomeProxySection {
 
   /** 进入首页、切回前台或延迟过期(stale)时，自动刷新可见代理组当前出口的延迟。 */
   private autoProbeVisibleExits(groups: ProxyGroup[], routes: Map<string, GroupRoute>, now: number): void {
-    if (!this.active || this.vm.mode === 'direct' || groups.length === 0 ||
+    if (!this.active || !this.vm.liveLoaded || this.vm.mode === 'direct' || groups.length === 0 ||
       this.vm.testingGroup.length > 0 || this.vm.testingAll) {
       return;
     }
@@ -202,11 +204,19 @@ export struct HomeProxySection {
   }
 
   private testGroup(name: string): void {
+    if (!this.vm.liveLoaded) {
+      this.toast(this.getStr('app.string.home_proxy_loading'));
+      return;
+    }
     const group = this.vm.groups.find((item) => item.name === name);
     if (group !== undefined) void this.vm.testGroup(group);
   }
 
   private testAllGroups(): void {
+    if (!this.vm.liveLoaded) {
+      this.toast(this.getStr('app.string.home_proxy_loading'));
+      return;
+    }
     if (this.visibleGroups.length > 0) {
       void this.vm.testAllGroups(this.visibleGroups);
     }
@@ -218,6 +228,10 @@ export struct HomeProxySection {
   }
 
   private async selectProxy(groupName: string, proxyName: string): Promise<void> {
+    if (!this.vm.liveLoaded) {
+      this.toast(this.getStr('app.string.home_proxy_loading'));
+      return;
+    }
     try {
       const profile = this.vm.profileKey;
       const before = this.vm.groups.find((g) => g.name === groupName)?.now;
@@ -235,6 +249,10 @@ export struct HomeProxySection {
   /** 失败必须提示并保留原模式；成功由内核确认后再通知首页刷新真实出口。 */
   private async setMode(mode: string): Promise<void> {
     if (this.switching || mode === this.mode) return;
+    if (!this.vm.liveLoaded) {
+      this.toast(this.getStr('app.string.home_proxy_loading'));
+      return;
+    }
     this.switching = true;
     try {
       await this.vm.setMode(mode);
@@ -420,7 +438,7 @@ export struct HomeProxySection {
       .alignItems(VerticalAlign.Center)
 
       Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5)
-      if (this.loading || !this.active || this.switching) {
+      if (this.switching || (this.groupCount === 0 && (this.loading || !this.active))) {
         Row({ space: 10 }) {
           LoadingProgress().width(20).height(20)
           Text($r('app.string.home_proxy_loading'))

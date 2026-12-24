@@ -3,7 +3,7 @@ import { showClashToast, showClashDialog } from '../common/ClashPopup';
 // 功能：订阅列表、扫码/链接/文件导入、新建、启用/更新/删除
 
 import { immersiveDestinationTitle, immersiveRootTitle, observeDestinationVisibility, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
-import { ClashClient, I18n, Profile, ProfileType, RpcMethod } from 'proxy_core';
+import { ClashClient, ClashClientState, I18n, Profile, ProfileType, RpcMethod } from 'proxy_core';
 import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
@@ -24,6 +24,15 @@ import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
 import { isWidePhoneBreakpoint } from '../common/breakpoint/BreakPointSystem2D';
 import { SessionTrafficState, TrafficSessionService } from '../service/TrafficSessionService';
 import { MonthlyProfileTraffic } from '../service/MonthlyTrafficRecorder';
+import {
+  CachedProviderItem,
+  CachedProviderQuota,
+  ProviderCacheStore,
+  PROVIDER_QUOTA_TTL_MS,
+  isProviderQuotaFresh,
+  readProviderCacheStore,
+  writeProviderCacheStore
+} from '../service/StartupCache';
 
 
 interface RawProviderSubscriptionInfo {
@@ -50,20 +59,13 @@ interface ProviderYamlMeta {
   url: string;
 }
 
-interface ProviderQuota {
-  usedBytes: number;
-  totalBytes: number;
+interface PendingProviderQuotaTask {
+  cacheKey: string;
+  name: string;
+  url: string;
 }
 
-interface ProxyProviderItem {
-  name: string;
-  iconText: string;
-  vehicleType: string;
-  nodeCount: number;
-  updatedAt: number;
-  usedBytes: number;
-  totalBytes: number;
-}
+type ProxyProviderItem = CachedProviderItem;
 
 // 编辑、更新与置顶采用 API 26 原生交互材质；删除保留明确红色，不以半透明冲淡风险。
 function profileSwipeMaterial(danger: boolean): SystemUiMaterial | undefined {
@@ -109,7 +111,14 @@ export struct ConfigurationPage {
   private pageAlive: boolean = false;
   @State profiles: Profile[] = [];
   @State providers: ProxyProviderItem[] = [];
-  private readonly providerQuotaCache: Map<string, ProviderQuota> = new Map();
+  @State private refreshingProviders: boolean = false;
+  private readonly providerQuotaCache: Map<string, CachedProviderQuota> = new Map();
+  private providerCacheLoaded: boolean = false;
+  private providerCacheStore: ProviderCacheStore = { v: 1, profiles: {} };
+  private providerCacheProfileUid: string = '';
+  private yamlMetaCacheUid: string = '';
+  private yamlMetaCacheMtime: number = -1;
+  private yamlMetaCache: Map<string, ProviderYamlMeta> = new Map();
   @State currentUid: string = '';
   @State urlInput: string = '';
   @State loading: boolean = false;
@@ -174,7 +183,7 @@ export struct ConfigurationPage {
     if (this.pageAlive && this.active && this.appForeground) void this.refresh();
   }
 
-  async refresh(): Promise<void> {
+  async refresh(forceProviderQuota: boolean = false): Promise<void> {
     const epoch = ++this.refreshEpoch;
     try {
       const repository = this.getRepository();
@@ -192,9 +201,10 @@ export struct ConfigurationPage {
         this.toast(warning);
       }
       if (data.current.length > 0) {
-        void this.loadProviders(epoch, data.current);
+        void this.loadProviders(epoch, data.current, forceProviderQuota);
       } else {
         this.providers = [];
+        this.providerCacheProfileUid = '';
       }
     } catch (e) {
       if (!this.pageAlive || epoch !== this.refreshEpoch) return;
@@ -227,11 +237,54 @@ export struct ConfigurationPage {
     return chars.length > 0 ? chars[0] : 'P';
   }
 
+  private async ensureProviderCacheLoaded(context: common.UIAbilityContext): Promise<void> {
+    if (this.providerCacheLoaded) return;
+    this.providerCacheLoaded = true;
+    const store = await readProviderCacheStore(context.cacheDir);
+    this.providerCacheStore = store;
+    const uids = Object.keys(store.profiles);
+    for (let i = 0; i < uids.length; i++) {
+      const uid = uids[i];
+      const entry = store.profiles[uid];
+      if (entry === undefined) continue;
+      const qNames = Object.keys(entry.quotas);
+      for (let j = 0; j < qNames.length; j++) {
+        const name = qNames[j];
+        const key = uid + ':' + name;
+        if (!this.providerQuotaCache.has(key)) {
+          this.providerQuotaCache.set(key, entry.quotas[name]);
+        }
+      }
+    }
+  }
+
+  private persistProviderCache(context: common.UIAbilityContext, currentUid: string, items: ProxyProviderItem[]): void {
+    if (currentUid.length === 0) return;
+    const quotas: Record<string, CachedProviderQuota> = {};
+    const prefix = currentUid + ':';
+    this.providerQuotaCache.forEach((val: CachedProviderQuota, key: string) => {
+      if (key.startsWith(prefix)) {
+        quotas[key.substring(prefix.length)] = val;
+      }
+    });
+    this.providerCacheStore.profiles[currentUid] = {
+      savedAt: Date.now(),
+      providers: items.slice(),
+      quotas
+    };
+    void writeProviderCacheStore(context.cacheDir, this.providerCacheStore);
+  }
+
   private async readProviderYamlMeta(profileUid: string): Promise<Map<string, ProviderYamlMeta>> {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const yamlPath = `${context.filesDir}/profiles/${profileUid}.yaml`;
+    const mtime = await this.statProviderMtime(yamlPath);
+    if (this.yamlMetaCacheUid === profileUid && mtime > 0 && this.yamlMetaCacheMtime === mtime) {
+      return this.yamlMetaCache;
+    }
     const metas = new Map<string, ProviderYamlMeta>();
     try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const yamlText = await fileIo.readText(`${context.filesDir}/profiles/${profileUid}.yaml`);
+      const yamlText = await fileIo.readText(yamlPath);
       const parsed: Record<string, Object | undefined> = parseYaml(yamlText);
       const rawProviders = parsed['proxy-providers'] as Record<string, Object | undefined> | undefined;
       if (rawProviders !== undefined && rawProviders !== null && typeof rawProviders === 'object') {
@@ -259,13 +312,16 @@ export struct ConfigurationPage {
           metas.set(keys[i], { filePath, prefix: rawPrefix.trim(), url });
         }
       }
+      this.yamlMetaCacheUid = profileUid;
+      this.yamlMetaCacheMtime = mtime;
+      this.yamlMetaCache = metas;
     } catch (_) {
       // 无法解析配置元数据时回退默认值。
     }
     return metas;
   }
 
-  private parseSubscriptionUserInfoHeader(headerVal: string): ProviderQuota | null {
+  private parseSubscriptionUserInfoHeader(headerVal: string): CachedProviderQuota | null {
     const uploadMatch = headerVal.match(/upload=(\d+)/i);
     const downloadMatch = headerVal.match(/download=(\d+)/i);
     const totalMatch = headerVal.match(/total=(\d+)/i);
@@ -274,7 +330,7 @@ export struct ConfigurationPage {
     const upload = uploadMatch !== null ? Number(uploadMatch[1]) : 0;
     const download = downloadMatch !== null ? Number(downloadMatch[1]) : 0;
     const used = Math.max(0, (Number.isFinite(upload) ? upload : 0) + (Number.isFinite(download) ? download : 0));
-    return { usedBytes: used, totalBytes: total };
+    return { usedBytes: used, totalBytes: total, fetchedAt: Date.now() };
   }
 
   private extractHeaderUserInfo(headerObj: Object | undefined): string {
@@ -290,12 +346,20 @@ export struct ConfigurationPage {
     return '';
   }
 
-  private async fetchProviderQuota(cacheKey: string, url: string): Promise<ProviderQuota | null> {
-    if (this.providerQuotaCache.has(cacheKey)) {
-      return this.providerQuotaCache.get(cacheKey) ?? null;
+  private async fetchProviderQuota(
+    cacheKey: string,
+    url: string,
+    forceRefresh: boolean = false
+  ): Promise<CachedProviderQuota | null> {
+    const existing = this.providerQuotaCache.get(cacheKey);
+    if (!forceRefresh && isProviderQuotaFresh(existing, Date.now(), PROVIDER_QUOTA_TTL_MS)) {
+      return existing ?? null;
     }
     if (!url.toLowerCase().startsWith('https://')) return null;
-    const methods: http.RequestMethod[] = [http.RequestMethod.HEAD, http.RequestMethod.GET];
+    const preferGet = existing?.preferGet === true;
+    const methods: http.RequestMethod[] = preferGet
+      ? [http.RequestMethod.GET]
+      : [http.RequestMethod.HEAD, http.RequestMethod.GET];
     for (let i = 0; i < methods.length; i++) {
       const req = http.createHttp();
       try {
@@ -303,16 +367,23 @@ export struct ConfigurationPage {
           method: methods[i],
           expectDataType: http.HttpDataType.STRING,
           usingCache: false,
-          connectTimeout: 5000,
-          readTimeout: 6000,
+          connectTimeout: 4000,
+          readTimeout: 5000,
           header: { 'User-Agent': 'clash-verge/v1.7.7' }
         });
         const rawHeader = this.extractHeaderUserInfo(res.header);
         if (rawHeader.length > 0) {
           const parsed = this.parseSubscriptionUserInfoHeader(rawHeader);
           if (parsed !== null) {
-            this.providerQuotaCache.set(cacheKey, parsed);
-            return parsed;
+            const nextPreferGet = preferGet || (methods[i] === http.RequestMethod.GET && methods.length > 1);
+            const saved: CachedProviderQuota = {
+              usedBytes: parsed.usedBytes,
+              totalBytes: parsed.totalBytes,
+              fetchedAt: parsed.fetchedAt,
+              preferGet: nextPreferGet
+            };
+            this.providerQuotaCache.set(cacheKey, saved);
+            return saved;
           }
         }
         if (res.responseCode >= 200 && res.responseCode < 300 && methods[i] === http.RequestMethod.GET) {
@@ -339,7 +410,86 @@ export struct ConfigurationPage {
     return 0;
   }
 
-  private async loadProviders(epoch: number, currentUid: string): Promise<void> {
+  private async runQuotaRefreshTasks(
+    epoch: number,
+    context: common.UIAbilityContext,
+    currentUid: string,
+    tasks: PendingProviderQuotaTask[],
+    forceQuotaRefresh: boolean
+  ): Promise<void> {
+    if (tasks.length === 0) return;
+    this.refreshingProviders = true;
+    const concurrency = Math.min(4, tasks.length);
+    let cursor = 0;
+    let updatedAny = false;
+    const worker = async (): Promise<void> => {
+      while (cursor < tasks.length) {
+        const index = cursor++;
+        const task = tasks[index];
+        const quota = await this.fetchProviderQuota(task.cacheKey, task.url, forceQuotaRefresh);
+        if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+        if (quota !== null) {
+          updatedAny = true;
+          this.providers = this.providers.map((item: ProxyProviderItem): ProxyProviderItem => {
+            if (item.name !== task.name) return item;
+            return {
+              name: item.name,
+              iconText: item.iconText,
+              vehicleType: item.vehicleType,
+              nodeCount: item.nodeCount,
+              updatedAt: item.updatedAt,
+              usedBytes: quota.usedBytes,
+              totalBytes: quota.totalBytes
+            };
+          });
+        }
+      }
+    };
+    try {
+      const workers: Promise<void>[] = [];
+      for (let i = 0; i < concurrency; i++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+      if (updatedAny && this.pageAlive && epoch === this.refreshEpoch) {
+        this.persistProviderCache(context, currentUid, this.providers);
+      }
+    } finally {
+      if (this.pageAlive && epoch === this.refreshEpoch) {
+        this.refreshingProviders = false;
+      }
+    }
+  }
+
+  private async loadProviders(epoch: number, currentUid: string, forceQuotaRefresh: boolean = false): Promise<void> {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    await this.ensureProviderCacheLoaded(context);
+    if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+
+    // 1. 先从本地磁盘缓存秒开供应商列表与流量，避免重启后空屏或等待内核/网络。
+    if (this.providers.length === 0 || this.providerCacheProfileUid !== currentUid) {
+      const cachedProfile = this.providerCacheStore.profiles[currentUid];
+      this.providers = cachedProfile !== undefined ? cachedProfile.providers.slice() : [];
+      this.providerCacheProfileUid = currentUid;
+    }
+
+    // 内核尚未连接时保留缓存列表；仅在用户主动刷新配额时直接走 HTTP 补齐流量。
+    if (this.client.getState() !== ClashClientState.Connected) {
+      if (forceQuotaRefresh && this.providers.length > 0) {
+        const metaMap = await this.readProviderYamlMeta(currentUid);
+        if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+        const tasks: PendingProviderQuotaTask[] = [];
+        for (let i = 0; i < this.providers.length; i++) {
+          const meta = metaMap.get(this.providers[i].name);
+          if (meta !== undefined && meta.url.length > 0) {
+            tasks.push({ cacheKey: currentUid + ':' + this.providers[i].name, name: this.providers[i].name, url: meta.url });
+          }
+        }
+        await this.runQuotaRefreshTasks(epoch, context, currentUid, tasks, true);
+      }
+      return;
+    }
+
     try {
       const raw = await this.client.request(RpcMethod.QueryProviders, [], 5000);
       if (!this.pageAlive || epoch !== this.refreshEpoch) return;
@@ -389,25 +539,36 @@ export struct ConfigurationPage {
           if (val !== null && typeof val === 'object') pushIfExternal(val);
         }
       }
-      const pendingQuotaUrls: Array<[number, string, string]> = [];
+      const now = Date.now();
+      const pendingQuotaTasks: PendingProviderQuotaTask[] = [];
       if (items.length > 0 && currentUid.length > 0) {
         const metaMap = await this.readProviderYamlMeta(currentUid);
-        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
         for (let i = 0; i < items.length; i++) {
           const meta = metaMap.get(items[i].name);
+          const cacheKey = currentUid + ':' + items[i].name;
+          if (items[i].totalBytes > 0) {
+            // 内核已返回配额，同步刷新本地缓存时间戳。
+            const prev = this.providerQuotaCache.get(cacheKey);
+            this.providerQuotaCache.set(cacheKey, {
+              usedBytes: items[i].usedBytes,
+              totalBytes: items[i].totalBytes,
+              fetchedAt: now,
+              preferGet: prev?.preferGet === true
+            });
+          }
           if (meta !== undefined) {
             items[i].iconText = this.providerIconText(items[i].name, meta.prefix);
             if (items[i].updatedAt === 0 && meta.filePath.length > 0) {
               items[i].updatedAt = await this.statProviderMtime(meta.filePath);
             }
             if (items[i].totalBytes === 0 && meta.url.length > 0) {
-              const cacheKey = currentUid + ':' + items[i].name;
               const cached = this.providerQuotaCache.get(cacheKey);
-              if (cached !== undefined) {
+              if (cached !== undefined && cached.totalBytes > 0) {
                 items[i].usedBytes = cached.usedBytes;
                 items[i].totalBytes = cached.totalBytes;
-              } else {
-                pendingQuotaUrls.push([i, cacheKey, meta.url]);
+              }
+              if (forceQuotaRefresh || !isProviderQuotaFresh(cached, now, PROVIDER_QUOTA_TTL_MS)) {
+                pendingQuotaTasks.push({ cacheKey, name: items[i].name, url: meta.url });
               }
             }
           }
@@ -419,35 +580,15 @@ export struct ConfigurationPage {
       if (!this.pageAlive || epoch !== this.refreshEpoch) return;
       items.sort((a: ProxyProviderItem, b: ProxyProviderItem) => a.name.localeCompare(b.name));
       this.providers = items;
+      this.providerCacheProfileUid = currentUid;
+      this.persistProviderCache(context, currentUid, items);
 
-      // 异步补全 HTTP 供应商的已用/总流量（不阻塞列表首屏渲染）。
-      if (pendingQuotaUrls.length > 0) {
-        for (let i = 0; i < pendingQuotaUrls.length; i++) {
-          const entry = pendingQuotaUrls[i];
-          const quota = await this.fetchProviderQuota(entry[1], entry[2]);
-          if (!this.pageAlive || epoch !== this.refreshEpoch) return;
-          if (quota !== null) {
-            const targetName = entry[1].substring(currentUid.length + 1);
-            this.providers = this.providers.map((item: ProxyProviderItem): ProxyProviderItem => {
-              if (item.name !== targetName) return item;
-              return {
-                name: item.name,
-                iconText: item.iconText,
-                vehicleType: item.vehicleType,
-                nodeCount: item.nodeCount,
-                updatedAt: item.updatedAt,
-                usedBytes: quota.usedBytes,
-                totalBytes: quota.totalBytes
-              };
-            });
-          }
-        }
+      // 并发补全缺失或超过 TTL 的 HTTP 供应商流量（不阻塞列表首屏渲染）。
+      if (pendingQuotaTasks.length > 0) {
+        await this.runQuotaRefreshTasks(epoch, context, currentUid, pendingQuotaTasks, forceQuotaRefresh);
       }
     } catch (_) {
-      // 内核未就绪时静默保留空列表，不影响配置文件管理。
-      if (this.pageAlive && epoch === this.refreshEpoch) {
-        this.providers = [];
-      }
+      // 内核查询失败时保留已展示的缓存列表，不清空成空白。
     }
   }
 
@@ -691,7 +832,7 @@ export struct ConfigurationPage {
       await this.refresh();
       return;
     }
-    await this.refresh();
+    await this.refresh(profile.uid === this.currentUid);
     this.toast(I18n.t(this.hasCleanup(profile.uid) ? 'subscription_cleanup_pending' : 'config_updated'));
   }
 
@@ -1069,9 +1210,25 @@ export struct ConfigurationPage {
                   .padding({ left: 6, right: 6, top: 1, bottom: 1 })
                   .borderRadius(8)
                   .backgroundColor($r('app.color.button_container_background'))
+                Blank()
+                if (this.refreshingProviders) {
+                  LoadingProgress().width(14).height(14).color($r('app.color.brand_text'))
+                } else {
+                  SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                    .fontSize(15)
+                    .fontColor([$r('sys.color.font_secondary')])
+                    .padding({ left: 6, right: 2, top: 2, bottom: 2 })
+                    .accessibilityText($r('app.string.config_update'))
+                    .onClick(() => {
+                      if (this.currentUid.length > 0 && !this.refreshingProviders) {
+                        void this.loadProviders(this.refreshEpoch, this.currentUid, true);
+                      }
+                    })
+                }
               }
               .width('100%')
               .padding({ left: 4, right: 4, top: 8 })
+              .alignItems(VerticalAlign.Center)
 
               Column() {
                 ForEach(this.providers, (provider: ProxyProviderItem, index: number) => {

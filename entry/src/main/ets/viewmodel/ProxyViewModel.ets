@@ -13,6 +13,11 @@ import { ensureCoreProfile } from '../service/CoreSession';
 import { waitForPreviewReadLease, releaseProfileLease } from '../service/ProfileOperationLease';
 import { saveRuntimeMode } from '../service/RuntimeSettings';
 import { notifyProxyModeChanged } from '../service/ProxyModeEvents';
+import {
+  readProxySnapshotCache,
+  writeProxySnapshotCache,
+  clearProxySnapshotCache
+} from '../service/StartupCache';
 
 /** /proxies 响应结构 */
 interface ProxiesResponse {
@@ -622,6 +627,8 @@ export class ProxyViewModel {
   error: string = '';
   hasProfile: boolean = false;
   waitingForCore: boolean = false;
+  /** 是否已完成至少一次来自内核的实时刷新（用于区分冷启动磁盘缓存态与内核实时态）。 */
+  liveLoaded: boolean = false;
   private refreshEpoch: number = 0;
 
   /** 数据变化回调 */
@@ -640,6 +647,50 @@ export class ProxyViewModel {
     ++this.refreshEpoch;
     this.loading = false;
     this.waitingForCore = false;
+  }
+
+  /**
+   * 冷启动首帧预填：从本地缓存目录读取上次快照，不触碰内核、仓库或操作租约。
+   * 仅在当前尚无内存数据且未完成实时加载时生效，随后由后台静默 refresh 对齐内核。
+   */
+  async hydrateFromCache(context: common.UIAbilityContext): Promise<boolean> {
+    if (this.groups.length > 0 || this.liveLoaded) {
+      return false;
+    }
+    this.context = context;
+    const cacheDir = typeof context.cacheDir === 'string' ? context.cacheDir : '';
+    if (cacheDir.length === 0) {
+      return false;
+    }
+    const snapshot = await readProxySnapshotCache(cacheDir);
+    if (snapshot === null || this.groups.length > 0 || this.liveLoaded) {
+      return false;
+    }
+    this.profileUid = snapshot.profileUid;
+    this.hasProfile = true;
+    this.mode = snapshot.mode;
+    this.matchTarget = snapshot.matchTarget;
+    this.proxies = snapshot.proxies;
+    this.groups = snapshot.groups;
+    this.notify();
+    return true;
+  }
+
+  private persistSnapshot(): void {
+    if (!this.context || typeof this.context.cacheDir !== 'string' || this.context.cacheDir.length === 0) {
+      return;
+    }
+    if (this.profileUid.length === 0 || this.groups.length === 0) {
+      return;
+    }
+    void writeProxySnapshotCache(
+      this.context.cacheDir,
+      this.profileUid,
+      this.mode,
+      this.matchTarget,
+      this.groups,
+      this.proxies
+    );
   }
 
   /** 刷新代理列表；silent=true 时已有旧数据，不进 loading，后台静默更新。 */
@@ -682,10 +733,15 @@ export class ProxyViewModel {
         this.groups = [];
         this.proxies = {};
         this.expanded.clear();
+        this.liveLoaded = false;
         this.profileUid = store.current;
         this.notify();
       }
       if (!this.hasProfile) {
+        this.liveLoaded = true;
+        if (typeof context.cacheDir === 'string' && context.cacheDir.length > 0) {
+          void clearProxySnapshotCache(context.cacheDir);
+        }
         return;
       }
       const client = await ensureCoreProfile(context, store.current, false, false, lease);
@@ -787,6 +843,7 @@ export class ProxyViewModel {
     parseChangeProxyResult(raw);
     // 先落地本地选择：后续刷新失败也不能退回旧节点。
     this.applySelectionLocally(groupName, proxyName);
+    this.persistSnapshot();
     this.notify();
     if (this.repository && this.profileUid.length > 0) {
       try {
@@ -1093,5 +1150,7 @@ export class ProxyViewModel {
       });
     }
     this.groups = rawGroups;
+    this.liveLoaded = true;
+    this.persistSnapshot();
   }
 }
