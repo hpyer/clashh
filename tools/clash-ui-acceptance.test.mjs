@@ -172,7 +172,10 @@ test('About renders combined project/core, actual version, owner and grouped lin
   assert.match(about,/about_project/); assert.match(about,/Span\('ClashH'\).*fontWeight\(FontWeight.Medium\)/); assert.match(about,/Span\(' · mihomo'\)/);
   assert.match(about,/about_version[^\n]*this\.appVersion/);
   assert.match(about,/about_stack[^\n]*ArkTS · ArkUI · NAPI/);
-  assert.match(about,/about_author[^\n]*LanceC417/);
+  assert.match(about,/CLASHH_SOURCE\s*=\s*'https:\/\/github\.com\/hpyer\/clashh'/);
+  assert.match(about,/CLASHH_UPSTREAM_SOURCE\s*=\s*'https:\/\/github\.com\/LanceC417\/clashh'/);
+  assert.match(about,/about_author[^\n]*Hpyer/);
+  assert.match(about,/about_original_author[^\n]*LanceC417/);
   assert.ok(about.indexOf('about_disclaimer')<about.indexOf('about_project'));
   assert.doesNotMatch(about,/ClashH Team|ArkTS \/ HarmonyOS \/ NAPI/);
   const links=about.slice(about.indexOf('  ProjectLink('),about.indexOf('  InfoItem('));

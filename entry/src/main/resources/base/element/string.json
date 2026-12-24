@@ -311,6 +311,14 @@
       "value": "作者"
     },
     {
+      "name": "about_original_author",
+      "value": "原作者"
+    },
+    {
+      "name": "about_upstream_source",
+      "value": "原项目仓库"
+    },
+    {
       "name": "about_core",
       "value": "内核"
     },

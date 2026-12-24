@@ -311,6 +311,14 @@
       "value": "Author"
     },
     {
+      "name": "about_original_author",
+      "value": "Original Author"
+    },
+    {
+      "name": "about_upstream_source",
+      "value": "Upstream Repository"
+    },
+    {
       "name": "about_core",
       "value": "Core"
     },

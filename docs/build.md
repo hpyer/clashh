@@ -24,7 +24,7 @@ go-ohos 的获取与安装以 OpenHarmony SIG Go 发布说明为准。遇到工�
 ## 2. 获取源码并初始化内核
 
 ```bash
-git clone https://github.com/LanceC417/clashh.git
+git clone https://github.com/hpyer/clashh.git
 cd clashh/proxy_core/src/flclash
 ./init_core.sh
 ```

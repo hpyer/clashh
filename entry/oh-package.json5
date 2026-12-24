@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "ClashH 入口模块（UI 主界面）",
   "main": "",
-  "author": "",
+  "author": "Hpyer",
   "license": "GPL-3.0-only",
   "dependencies": {
     "proxy_core": "file:../proxy_core"

@@ -11,7 +11,9 @@ Copyright (C) 2026 ClashH contributors
 
 ## 修改说明
 
-ClashH 是独立开发与维护的客户端项目。项目借鉴和复用了若干开源项目的实现与资源，并按照 GPL-3.0 第 5 条保留相应的修改和来源说明：
+本仓库（[hpyer/clashh](https://github.com/hpyer/clashh)）由 [Hpyer](https://github.com/hpyer) 基于原作者 [LanceC417](https://github.com/LanceC417) 发布的 [LanceC417/clashh](https://github.com/LanceC417/clashh)（GPL-3.0-only）进行二次开发与维护，并按照 GPL-3.0 第 5 条保留相应的修改与来源说明：
+
+- **上游项目**：基于 [LanceC417/clashh](https://github.com/LanceC417/clashh)（原作者 [LanceC417](https://github.com/LanceC417)，GPL-3.0-only），自 2026-12 起由 Hpyer 在 [hpyer/clashh](https://github.com/hpyer/clashh) 上持续修改与维护。
 
 - **内核**：公开源码构建使用 [mihomo](https://github.com/MetaCubeX/mihomo) `Alpha` 分支提交
   `f295ba6da4928af24f6f4c15f732e728b045db0a`（GPL-3.0），并在其上应用
@@ -34,6 +36,7 @@ ClashH 是独立开发与维护的客户端项目。项目借鉴和复用了若�
 
 | 组件 | 用途 | 在本项目中的形态 | 许可证状态 |
 | --- | --- | --- | --- |
+| [LanceC417/clashh](https://github.com/LanceC417/clashh) | 原项目上游（原作者 LanceC417） | 本仓库二次开发基础 | GPL-3.0-only |
 | [mihomo](https://github.com/MetaCubeX/mihomo)（`Alpha` @ `f295ba6`） | 代理内核 | 源码 + 本项目补丁，构建进 `libflclash.so` | GPL-3.0（已确认，上游仓库声明） |
 | [ClashBox](https://github.com/xiaobaigroup/ClashBox) | 内核封装参考；品牌图案与历史 UI 资源参考；历史测试包内核来源 | 参考/复用，未随仓库分发其二进制 | GPL-3.0（2026-12-14 核对上游 LICENSE）；历史后端 core 与具体资源文件仍需逐项核对 |
 | [clash-verge-rev](https://github.com/clash-verge-rev/clash-verge-rev) | UI 交互与类型设计参考 | 参考，未逐文件复制 | GPL-3.0（上游声明） |

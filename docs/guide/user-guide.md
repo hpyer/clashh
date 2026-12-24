@@ -12,7 +12,7 @@ ClashH 是一个 HarmonyOS 原生 mihomo 客户端。通过系统 VPN 接入 mih
 
 ## 快速开始
 
-1. 从 [ClashH GitHub 仓库](https://github.com/LanceC417/ClashH) 克隆源码，按 [构建指南](../build.md) 用 DevEco Studio 安装。
+1. 从 [ClashH GitHub 仓库](https://github.com/hpyer/clashh) 克隆源码，按 [构建指南](../build.md) 用 DevEco Studio 安装。
 2. 打开「配置」，用链接、配置文件或二维码导入。点击需要使用的卡片主体，确认出现蓝色边框及「当前」标记。
 3. 回到「首页」，按需选择「规则」「全局」或「直连」，点「连接」，首次按系统提示授权 VPN。切换成「直连」不会断开系统 VPN；要停止 VPN，请点「断开」。
 4. 不通时先去「工具 → 连接详情 → 运行检查」，查看系统 VPN 网卡、内核连接、隧道与活跃连接，再检查所用配置和代理组。

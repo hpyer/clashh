@@ -1,12 +1,13 @@
 <script setup>
 import AppIcon from './AppIcon.vue';
-import { DOCS, REPO_URL } from '../data/content.js';
+import { DOCS, REPO_URL, UPSTREAM_REPO_URL } from '../data/content.js';
 
 const columns = [
   {
     title: '项目',
     links: [
       { label: '源码仓库', href: REPO_URL },
+      { label: '原项目（LanceC417/clashh）', href: UPSTREAM_REPO_URL },
       { label: '更新说明', href: DOCS.release },
       { label: '内核版本与补丁', href: DOCS.kernel },
     ],
@@ -45,7 +46,7 @@ const columns = [
           <p>把流量，握在自己手里。<br />鸿蒙原生的 Clash / mihomo 客户端。</p>
           <a class="footer-repo" :href="REPO_URL" target="_blank" rel="noopener noreferrer">
             <AppIcon name="github" :size="17" />
-            github.com/LanceC417/clashh
+            github.com/hpyer/clashh
             <AppIcon name="arrow-up-right" :size="14" />
           </a>
         </div>
@@ -67,9 +68,9 @@ const columns = [
       </div>
 
       <div class="site-footer__bottom">
-        <p class="site-footer__copyright latin">© 2026 ClashH contributors · GPL-3.0-only</p>
+        <p class="site-footer__copyright latin">© 2026 Hpyer &amp; ClashH contributors (based on LanceC417/clashh) · GPL-3.0-only</p>
         <p class="site-footer__disclaimer">
-          ClashH 是独立开源项目，与华为、MetaCubeX 无关联；HarmonyOS 是华为公司的商标。本项目只发布源码，不提供代理服务、订阅或现成安装包，请遵守所在地区法律法规。
+          本项目由 Hpyer 基于原作者 LanceC417 的 ClashH 二次开发与维护，与华为、MetaCubeX 无关联；HarmonyOS 是华为公司的商标。本项目只发布源码，不提供代理服务、订阅或现成安装包，请遵守所在地区法律法规。
         </p>
       </div>
     </div>

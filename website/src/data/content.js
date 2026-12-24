@@ -1,4 +1,5 @@
-export const REPO_URL = 'https://github.com/LanceC417/clashh';
+export const REPO_URL = 'https://github.com/hpyer/clashh';
+export const UPSTREAM_REPO_URL = 'https://github.com/LanceC417/clashh';
 export const DOCS = {
   guide: `${REPO_URL}/blob/main/docs/guide/user-guide.md`,
   build: `${REPO_URL}/blob/main/docs/build.md`,

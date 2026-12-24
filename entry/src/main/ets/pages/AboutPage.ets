@@ -5,7 +5,8 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { I18n } from 'proxy_core';
 import { showClashToast } from '../common/ClashPopup';
 
-const CLASHH_SOURCE = 'https://github.com/LanceC417/clashh';
+const CLASHH_SOURCE = 'https://github.com/hpyer/clashh';
+const CLASHH_UPSTREAM_SOURCE = 'https://github.com/LanceC417/clashh';
 
 @Component
 export struct AboutPage {
@@ -54,10 +55,12 @@ export struct AboutPage {
               this.InfoItem($r('app.string.about_version'), this.appVersion || I18n.t('common_unknown'))
               this.InfoItem($r('app.string.about_stack'), 'ArkTS · ArkUI · NAPI')
               this.InfoItem($r('app.string.about_license'), 'GPL-3.0')
-              this.InfoItem($r('app.string.about_author'), 'LanceC417')
+              this.InfoItem($r('app.string.about_author'), 'Hpyer')
+              this.InfoItem($r('app.string.about_original_author'), 'LanceC417')
               Divider().color($r('sys.color.font_tertiary')).opacity(0.15)
                 .margin({ left: 14, right: 14 })
               this.ProjectLink($r('app.string.experience_source'), CLASHH_SOURCE)
+              this.ProjectLink($r('app.string.about_upstream_source'), CLASHH_UPSTREAM_SOURCE)
               this.ProjectLink($r('app.string.experience_provenance'), CLASHH_SOURCE + '/blob/main/docs/notes/kernel-provenance.md')
               this.ProjectLink($r('app.string.experience_license'), CLASHH_SOURCE + '/blob/main/NOTICE.md')
               this.ProjectLink($r('app.string.experience_changelog'), CLASHH_SOURCE + '/tree/main/docs/release-notes')

@@ -15,19 +15,21 @@
   <img src="https://img.shields.io/badge/ArkTS-ArkUI-2673FA" alt="ArkTS / ArkUI">
   <img src="https://img.shields.io/badge/mihomo-源码构建-blue" alt="mihomo 源码构建">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="GPL-3.0"></a>
-  <a href="https://github.com/LanceC417/clashh"><img src="https://img.shields.io/github/stars/LanceC417/clashh" alt="GitHub Stars"></a>
+  <a href="https://github.com/hpyer/clashh"><img src="https://img.shields.io/github/stars/hpyer/clashh" alt="GitHub Stars"></a>
 </p>
 
 <p align="center">
   <a href="docs/guide/user-guide.md">使用指南</a> ·
   <a href="docs/build.md">安装与构建</a> ·
   <a href="docs/release-notes/">更新记录</a> ·
-  <a href="https://github.com/LanceC417/clashh/issues">反馈建议</a>
+  <a href="https://github.com/hpyer/clashh/issues">反馈建议</a>
 </p>
 
 ## 关于 ClashH
 
-ClashH 是一款独立开发和维护的 HarmonyOS 原生网络代理应用，基于 **mihomo 内核**，旨在让鸿蒙设备上的网络代理更加简单、易用，同时保留进阶用户所需的配置灵活性。
+ClashH 是一款 HarmonyOS 原生网络代理应用，基于 **mihomo 内核**，旨在让鸿蒙设备上的网络代理更加简单、易用，同时保留进阶用户所需的配置灵活性。
+
+本仓库（[hpyer/clashh](https://github.com/hpyer/clashh)）由 [Hpyer](https://github.com/hpyer) 基于原作者 [LanceC417](https://github.com/LanceC417) 开源的 [LanceC417/clashh](https://github.com/LanceC417/clashh) 进行二次开发与维护，完整保留原作者署名与开源许可。
 
 应用与内核封装源码开放，内核版本、适配补丁和构建流程均可查阅，支持开发者自行编译。ClashH 将安全、可靠与数据自主掌握作为设计原则，注重原生体验和长期维护，持续适配鸿蒙的新特性，为日常使用提供简洁而完整的体验。
 
@@ -177,7 +179,7 @@ flowchart LR
 准备支持 API 26 的 DevEco Studio（SDK 与 NDK）、go-ohos、Git 和 Python 3。
 
 ```bash
-git clone https://github.com/LanceC417/clashh.git
+git clone https://github.com/hpyer/clashh.git
 cd clashh/proxy_core/src/flclash
 ./init_core.sh
 
@@ -205,7 +207,7 @@ bash scripts/check-no-secrets.sh
 
 如果 ClashH 对你有帮助，欢迎点个 **Star** ⭐。也欢迎你一起改进它：
 
-- 分享实际使用体验，在 [Issues](https://github.com/LanceC417/clashh/issues) 提出建议或报告问题。
+- 分享实际使用体验，在 [Issues](https://github.com/hpyer/clashh/issues) 提出建议或报告问题。
 - 提交 Pull Request，参与功能完善、鸿蒙适配、内核维护或文档改进。
 
 报告问题时，请附设备型号、系统版本、应用版本、复现步骤及脱敏诊断摘要。请勿公开订阅链接、节点凭据、IP 或原始日志。
@@ -216,15 +218,16 @@ bash scripts/check-no-secrets.sh
 
 | 贡献者 | 贡献内容 |
 | --- | --- |
-| [ArchieFu](https://github.com/ArchieFu) | 订阅 UA 兼容、AnyTLS 支持与构建安装指南（[PR #1](https://github.com/LanceC417/clashh/pull/1)） |
-| [KorionCN](https://github.com/KorionCN) | 主代理组、出口 IP 检测、后台通知、构建及 VPN/RPC 稳定性改进（[PR #2](https://github.com/LanceC417/clashh/pull/2)） |
+| [LanceC417](https://github.com/LanceC417) | ClashH 原作者，创建并开源上游项目（[LanceC417/clashh](https://github.com/LanceC417/clashh)） |
+| [ArchieFu](https://github.com/ArchieFu) | 订阅 UA 兼容、AnyTLS 支持与构建安装指南（上游 [PR #1](https://github.com/LanceC417/clashh/pull/1)） |
+| [KorionCN](https://github.com/KorionCN) | 主代理组、出口 IP 检测、后台通知、构建及 VPN/RPC 稳定性改进（上游 [PR #2](https://github.com/LanceC417/clashh/pull/2)） |
 
 按首次 PR 合并顺序记录；感谢所有通过 Issue、测试与反馈帮助项目成长的朋友。
 
 ## 开源许可
 
-ClashH 采用 **GPL-3.0-only** 开源许可。感谢 [mihomo](https://github.com/MetaCubeX/mihomo)、[ClashBox](https://github.com/xiaobaigroup/ClashBox) 及相关开源项目的贡献。
+ClashH 采用 **GPL-3.0-only** 开源许可。感谢原作者 [LanceC417](https://github.com/LanceC417)（[LanceC417/clashh](https://github.com/LanceC417/clashh)）以及 [mihomo](https://github.com/MetaCubeX/mihomo)、[ClashBox](https://github.com/xiaobaigroup/ClashBox) 等开源项目的贡献。
 
-作者：[LanceC417](https://github.com/LanceC417) · [LICENSE](LICENSE) · [第三方声明](NOTICE.md)
+作者：[Hpyer](https://github.com/hpyer) · 原作者：[LanceC417](https://github.com/LanceC417) · [LICENSE](LICENSE) · [第三方声明](NOTICE.md)
 
 > ClashH 是代理客户端，不提供代理服务或订阅。自动检查仅在应用前台进行，备份为本地文件；协议与网络支持范围详见 [使用指南](docs/guide/user-guide.md)。请依法使用，本软件不提供任何担保。
