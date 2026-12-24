@@ -3,12 +3,14 @@ import { showClashToast, showClashDialog } from '../common/ClashPopup';
 // 功能：订阅列表、扫码/链接/文件导入、新建、启用/更新/删除
 
 import { immersiveDestinationTitle, immersiveRootTitle, observeDestinationVisibility, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
-import { ClashClient, I18n, Profile, ProfileType } from 'proxy_core';
+import { ClashClient, I18n, Profile, ProfileType, RpcMethod } from 'proxy_core';
 import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { picker } from '@kit.CoreFileKit';
+import { fileIo, picker } from '@kit.CoreFileKit';
+import { http } from '@kit.NetworkKit';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+import { parseYaml } from '../utils/YamlParser';
 import { ProfileRepository, ProfileStoreData, ProfilePresentationData } from '../service/ProfileRepository';
 import { VpnControlService, VpnStopResult } from '../service/VpnControlService';
 import { inspectSubscriptionUrl, isHttpSubscription, normalizeProfileInput, shouldRestoreCurrentProfile } from '../service/ProfileInput';
@@ -20,7 +22,48 @@ import { refreshAllCards } from '../service/CardStateStore';
 import { tryAcquireProfileLease, releaseProfileLease } from '../service/ProfileOperationLease';
 import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
 import { isWidePhoneBreakpoint } from '../common/breakpoint/BreakPointSystem2D';
+import { SessionTrafficState, TrafficSessionService } from '../service/TrafficSessionService';
+import { MonthlyProfileTraffic } from '../service/MonthlyTrafficRecorder';
 
+
+interface RawProviderSubscriptionInfo {
+  Upload?: number;
+  Download?: number;
+  Total?: number;
+  upload?: number;
+  download?: number;
+  total?: number;
+}
+
+interface RawProviderPayload {
+  name?: string;
+  proxies?: Object[];
+  type?: string;
+  vehicleType?: string;
+  updatedAt?: string | number;
+  subscriptionInfo?: RawProviderSubscriptionInfo;
+}
+
+interface ProviderYamlMeta {
+  filePath: string;
+  prefix: string;
+  url: string;
+}
+
+interface ProviderQuota {
+  usedBytes: number;
+  totalBytes: number;
+}
+
+interface ProxyProviderItem {
+  name: string;
+  iconText: string;
+  vehicleType: string;
+  nodeCount: number;
+  updatedAt: number;
+  usedBytes: number;
+  totalBytes: number;
+}
 
 // 编辑、更新与置顶采用 API 26 原生交互材质；删除保留明确红色，不以半透明冲淡风险。
 function profileSwipeMaterial(danger: boolean): SystemUiMaterial | undefined {
@@ -65,6 +108,8 @@ export struct ConfigurationPage {
   private refreshEpoch: number = 0;
   private pageAlive: boolean = false;
   @State profiles: Profile[] = [];
+  @State providers: ProxyProviderItem[] = [];
+  private readonly providerQuotaCache: Map<string, ProviderQuota> = new Map();
   @State currentUid: string = '';
   @State urlInput: string = '';
   @State loading: boolean = false;
@@ -75,26 +120,54 @@ export struct ConfigurationPage {
   @State savingMetadata: boolean = false;
   @State loadError: string = '';
   private repository: ProfileRepository | null = null;
+  private readonly trafficService: TrafficSessionService = TrafficSessionService.getInstance();
+  @State private traffic: SessionTrafficState = this.trafficService.currentState();
+  private readonly receiveTraffic: (value: SessionTrafficState) => void = (value: SessionTrafficState): void => {
+    this.traffic = value;
+  };
 
   aboutToAppear(): void {
     this.pageAlive = true;
     observeDestinationVisibility(this.pathStack, this.onDestinationVisibilityChanged);
+    if (this.active && this.appForeground) {
+      this.startTrafficUpdates();
+    }
     this.refresh();
   }
 
   aboutToDisappear(): void {
     this.pageAlive = false;
     ++this.refreshEpoch;
+    this.stopTrafficUpdates();
+  }
+
+  private startTrafficUpdates(): void {
+    this.traffic = this.trafficService.currentState();
+    this.trafficService.subscribe(this.receiveTraffic);
+  }
+
+  private stopTrafficUpdates(): void {
+    this.trafficService.unsubscribe(this.receiveTraffic);
   }
 
   onActiveChanged(): void {
     ++this.refreshEpoch;
-    if (this.active && this.appForeground) void this.refresh();
+    if (this.active && this.appForeground) {
+      this.startTrafficUpdates();
+      void this.refresh();
+    } else {
+      this.stopTrafficUpdates();
+    }
   }
 
   onForegroundChanged(): void {
     ++this.refreshEpoch;
-    if (this.pageAlive && this.active && this.appForeground) void this.refresh();
+    if (this.pageAlive && this.active && this.appForeground) {
+      this.startTrafficUpdates();
+      void this.refresh();
+    } else {
+      this.stopTrafficUpdates();
+    }
   }
 
   onProfileChanged(): void {
@@ -118,6 +191,11 @@ export struct ConfigurationPage {
       if (warning.length > 0) {
         this.toast(warning);
       }
+      if (data.current.length > 0) {
+        void this.loadProviders(epoch, data.current);
+      } else {
+        this.providers = [];
+      }
     } catch (e) {
       if (!this.pageAlive || epoch !== this.refreshEpoch) return;
       // 只记录错误类型，不记录订阅地址等私密端点。
@@ -129,6 +207,248 @@ export struct ConfigurationPage {
   // 当前选中的订阅与置顶独立：右滑只改排序，不启用配置。
   sortedProfiles(): Profile[] {
     return sortProfilesForPresentation(this.profiles, this.currentUid);
+  }
+
+  private parseUpdatedAt(value: string | number | undefined): number {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return value < 1e12 ? value * 1000 : value;
+    }
+    if (typeof value === 'string' && value.trim().length > 0) {
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    }
+    return 0;
+  }
+
+  private providerIconText(name: string, prefix: string): string {
+    const cleaned = prefix.trim();
+    if (cleaned.length > 0) return cleaned;
+    const chars = Array.from(name.trim());
+    return chars.length > 0 ? chars[0] : 'P';
+  }
+
+  private async readProviderYamlMeta(profileUid: string): Promise<Map<string, ProviderYamlMeta>> {
+    const metas = new Map<string, ProviderYamlMeta>();
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const yamlText = await fileIo.readText(`${context.filesDir}/profiles/${profileUid}.yaml`);
+      const parsed: Record<string, Object | undefined> = parseYaml(yamlText);
+      const rawProviders = parsed['proxy-providers'] as Record<string, Object | undefined> | undefined;
+      if (rawProviders !== undefined && rawProviders !== null && typeof rawProviders === 'object') {
+        const keys = Object.keys(rawProviders);
+        for (let i = 0; i < keys.length; i++) {
+          const entry = rawProviders[keys[i]] as Record<string, Object | undefined> | undefined;
+          if (entry === undefined || entry === null || typeof entry !== 'object') continue;
+          const relPath = typeof entry['path'] === 'string' ? (entry['path'] as string).trim() : '';
+          let filePath = '';
+          if (relPath.length > 0) {
+            const normalized = relPath.startsWith('./') ? relPath.substring(2) : relPath;
+            filePath = normalized.startsWith('/') ? normalized : `${context.filesDir}/${normalized}`;
+          }
+          const override = entry['override'] as Record<string, Object | undefined> | undefined;
+          let rawPrefix = '';
+          if (override !== undefined && override !== null && typeof override === 'object' &&
+            typeof override['additional-prefix'] === 'string') {
+            rawPrefix = override['additional-prefix'] as string;
+          } else if (typeof entry['additional-prefix'] === 'string') {
+            rawPrefix = entry['additional-prefix'] as string;
+          } else if (typeof entry['prefix'] === 'string') {
+            rawPrefix = entry['prefix'] as string;
+          }
+          const url = typeof entry['url'] === 'string' ? (entry['url'] as string).trim() : '';
+          metas.set(keys[i], { filePath, prefix: rawPrefix.trim(), url });
+        }
+      }
+    } catch (_) {
+      // 无法解析配置元数据时回退默认值。
+    }
+    return metas;
+  }
+
+  private parseSubscriptionUserInfoHeader(headerVal: string): ProviderQuota | null {
+    const uploadMatch = headerVal.match(/upload=(\d+)/i);
+    const downloadMatch = headerVal.match(/download=(\d+)/i);
+    const totalMatch = headerVal.match(/total=(\d+)/i);
+    const total = totalMatch !== null ? Number(totalMatch[1]) : 0;
+    if (!Number.isFinite(total) || total <= 0) return null;
+    const upload = uploadMatch !== null ? Number(uploadMatch[1]) : 0;
+    const download = downloadMatch !== null ? Number(downloadMatch[1]) : 0;
+    const used = Math.max(0, (Number.isFinite(upload) ? upload : 0) + (Number.isFinite(download) ? download : 0));
+    return { usedBytes: used, totalBytes: total };
+  }
+
+  private extractHeaderUserInfo(headerObj: Object | undefined): string {
+    if (headerObj === undefined || headerObj === null || typeof headerObj !== 'object') return '';
+    const map = headerObj as Record<string, Object | undefined>;
+    const keys = Object.keys(map);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].toLowerCase() === 'subscription-userinfo') {
+        const val = map[keys[i]];
+        if (typeof val === 'string') return val;
+      }
+    }
+    return '';
+  }
+
+  private async fetchProviderQuota(cacheKey: string, url: string): Promise<ProviderQuota | null> {
+    if (this.providerQuotaCache.has(cacheKey)) {
+      return this.providerQuotaCache.get(cacheKey) ?? null;
+    }
+    if (!url.toLowerCase().startsWith('https://')) return null;
+    const methods: http.RequestMethod[] = [http.RequestMethod.HEAD, http.RequestMethod.GET];
+    for (let i = 0; i < methods.length; i++) {
+      const req = http.createHttp();
+      try {
+        const res = await req.request(url, {
+          method: methods[i],
+          expectDataType: http.HttpDataType.STRING,
+          usingCache: false,
+          connectTimeout: 5000,
+          readTimeout: 6000,
+          header: { 'User-Agent': 'clash-verge/v1.7.7' }
+        });
+        const rawHeader = this.extractHeaderUserInfo(res.header);
+        if (rawHeader.length > 0) {
+          const parsed = this.parseSubscriptionUserInfoHeader(rawHeader);
+          if (parsed !== null) {
+            this.providerQuotaCache.set(cacheKey, parsed);
+            return parsed;
+          }
+        }
+        if (res.responseCode >= 200 && res.responseCode < 300 && methods[i] === http.RequestMethod.GET) {
+          break;
+        }
+      } catch (_) {
+        // 单次请求失败时继续尝试或静默放弃。
+      } finally {
+        req.destroy();
+      }
+    }
+    return null;
+  }
+
+  private async statProviderMtime(filePath: string): Promise<number> {
+    try {
+      const stat = await fileIo.stat(filePath);
+      if (typeof stat.mtime === 'number' && stat.mtime > 0) {
+        return stat.mtime < 1e12 ? stat.mtime * 1000 : stat.mtime;
+      }
+    } catch (_) {
+      // 缓存文件可能尚未落盘或位于其他路径。
+    }
+    return 0;
+  }
+
+  private async loadProviders(epoch: number, currentUid: string): Promise<void> {
+    try {
+      const raw = await this.client.request(RpcMethod.QueryProviders, [], 5000);
+      if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+      const parsed: Object | null = JSON.parse(raw) as Object | null;
+      const items: ProxyProviderItem[] = [];
+      const pushIfExternal = (entry: RawProviderPayload): void => {
+        const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+        const vehicle = typeof entry.vehicleType === 'string' ? entry.vehicleType : '';
+        const pType = typeof entry.type === 'string' ? entry.type.toLowerCase() : 'proxy';
+        if (name.length === 0 || name === 'default' || vehicle === 'Compatible' || pType === 'rule') {
+          return;
+        }
+        const count = Array.isArray(entry.proxies) ? entry.proxies.length : 0;
+        const updatedAt = this.parseUpdatedAt(entry.updatedAt);
+        let usedBytes = 0;
+        let totalBytes = 0;
+        const info = entry.subscriptionInfo;
+        if (info !== undefined && info !== null) {
+          const up = typeof info.Upload === 'number' ? info.Upload : (typeof info.upload === 'number' ? info.upload : 0);
+          const down = typeof info.Download === 'number' ? info.Download : (typeof info.download === 'number' ? info.download : 0);
+          const total = typeof info.Total === 'number' ? info.Total : (typeof info.total === 'number' ? info.total : 0);
+          if (total > 0) {
+            usedBytes = Math.max(0, up + down);
+            totalBytes = total;
+          }
+        }
+        items.push({
+          name,
+          iconText: this.providerIconText(name, ''),
+          vehicleType: vehicle || 'Proxy',
+          nodeCount: count,
+          updatedAt,
+          usedBytes,
+          totalBytes
+        });
+      };
+      if (Array.isArray(parsed)) {
+        const arr = parsed as RawProviderPayload[];
+        for (let i = 0; i < arr.length; i++) {
+          if (arr[i] !== null && typeof arr[i] === 'object') pushIfExternal(arr[i]);
+        }
+      } else if (parsed !== null && typeof parsed === 'object') {
+        const map = parsed as Record<string, RawProviderPayload>;
+        const keys = Object.keys(map);
+        for (let i = 0; i < keys.length; i++) {
+          const val = map[keys[i]];
+          if (val !== null && typeof val === 'object') pushIfExternal(val);
+        }
+      }
+      const pendingQuotaUrls: Array<[number, string, string]> = [];
+      if (items.length > 0 && currentUid.length > 0) {
+        const metaMap = await this.readProviderYamlMeta(currentUid);
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        for (let i = 0; i < items.length; i++) {
+          const meta = metaMap.get(items[i].name);
+          if (meta !== undefined) {
+            items[i].iconText = this.providerIconText(items[i].name, meta.prefix);
+            if (items[i].updatedAt === 0 && meta.filePath.length > 0) {
+              items[i].updatedAt = await this.statProviderMtime(meta.filePath);
+            }
+            if (items[i].totalBytes === 0 && meta.url.length > 0) {
+              const cacheKey = currentUid + ':' + items[i].name;
+              const cached = this.providerQuotaCache.get(cacheKey);
+              if (cached !== undefined) {
+                items[i].usedBytes = cached.usedBytes;
+                items[i].totalBytes = cached.totalBytes;
+              } else {
+                pendingQuotaUrls.push([i, cacheKey, meta.url]);
+              }
+            }
+          }
+          if (items[i].updatedAt === 0) {
+            items[i].updatedAt = await this.statProviderMtime(`${context.filesDir}/proxies/${items[i].name}`);
+          }
+        }
+      }
+      if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+      items.sort((a: ProxyProviderItem, b: ProxyProviderItem) => a.name.localeCompare(b.name));
+      this.providers = items;
+
+      // 异步补全 HTTP 供应商的已用/总流量（不阻塞列表首屏渲染）。
+      if (pendingQuotaUrls.length > 0) {
+        for (let i = 0; i < pendingQuotaUrls.length; i++) {
+          const entry = pendingQuotaUrls[i];
+          const quota = await this.fetchProviderQuota(entry[1], entry[2]);
+          if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+          if (quota !== null) {
+            const targetName = entry[1].substring(currentUid.length + 1);
+            this.providers = this.providers.map((item: ProxyProviderItem): ProxyProviderItem => {
+              if (item.name !== targetName) return item;
+              return {
+                name: item.name,
+                iconText: item.iconText,
+                vehicleType: item.vehicleType,
+                nodeCount: item.nodeCount,
+                updatedAt: item.updatedAt,
+                usedBytes: quota.usedBytes,
+                totalBytes: quota.totalBytes
+              };
+            });
+          }
+        }
+      }
+    } catch (_) {
+      // 内核未就绪时静默保留空列表，不影响配置文件管理。
+      if (this.pageAlive && epoch === this.refreshEpoch) {
+        this.providers = [];
+      }
+    }
   }
 
   /** 解析扫描结果：兼容订阅地址与 ss/vmess/vless/trojan/hysteria/tuic/anytls 分享链接 */
@@ -448,7 +768,7 @@ export struct ConfigurationPage {
   }
 
   checkText(profile: Profile): string {
-    const at = profile.lastCheckAt ? new Date(profile.lastCheckAt).toLocaleString() : I18n.t('common_unknown');
+    const at = profile.lastCheckAt ? this.formatTimestamp(profile.lastCheckAt) : I18n.t('common_unknown');
     return I18n.t('subscription_last_check', at,
       I18n.t('subscription_result_' + (profile.lastCheckResult ?? 'never').replace('-', '_')));
   }
@@ -581,14 +901,39 @@ export struct ConfigurationPage {
     return profile.type === ProfileType.Remote ? I18n.t('config_type_remote') : I18n.t('config_type_local');
   }
 
-  updatedText(profile: Profile): string {
-    if (!profile.updated) return I18n.t('common_unknown');
-    const date = new Date(profile.updated);
+  private formatTimestamp(ms: number): string {
+    const date = new Date(ms);
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     const hour = String(date.getHours()).padStart(2, '0');
     const minute = String(date.getMinutes()).padStart(2, '0');
     return `${date.getFullYear()}-${month}-${day} ${hour}:${minute}`;
+  }
+
+  updatedText(profile: Profile): string {
+    if (!profile.updated) return I18n.t('common_unknown');
+    return this.formatTimestamp(profile.updated);
+  }
+
+  private profileMonthlyBytes(uid: string): number {
+    const list: MonthlyProfileTraffic[] = this.traffic.monthlyTraffic;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].profileId === uid) {
+        return Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, list[i].upload + list[i].download));
+      }
+    }
+    return 0;
+  }
+
+  private formatTrafficBytes(bytes: number): string {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+    let value = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    return (unit === 0 ? value.toFixed(0) : value.toFixed(value < 10 ? 2 : 1)) + ' ' + units[unit];
   }
 
   build() {
@@ -615,38 +960,74 @@ export struct ConfigurationPage {
     Stack({ alignContent: Alignment.Top }) {
       List({ space: 10, scroller: this.profileScroller }) {
         ListItem() {
-          Column({ space: 0 }) {
-            Row({ space: 8 }) {
-              TextInput({ placeholder: $r('app.string.config_link_placeholder'), text: this.urlInput })
-                .layoutWeight(1).height(44).fontSize(14)
-                .type(InputType.Normal)
-                .enabled(!this.loading)
-                .accessibilityText($r('app.string.config_link_placeholder'))
-                .onChange((v: string) => { this.urlInput = v; })
-              Button($r('app.string.config_import'))
-                .height(44).fontSize(14).type(ButtonType.Capsule)
-                .enabled(!this.loading)
-                .onClick(() => this.importFromUrl())
-            }
-            .padding({ top: 8, bottom: 4 })
-            .width('100%').constraintSize({ maxWidth: 720 })
-            if (this.loading) {
-              // 等待远程订阅下载时明确告知用户，不用按钮置灰代替进度反馈。
+          Column({ space: 8 }) {
+            Column({ space: 8 }) {
               Row({ space: 8 }) {
-                LoadingProgress().width(20).height(20)
-                Text(isHttpSubscription(this.urlInput) ? $r('app.string.config_downloading') :
-                  $r('app.string.config_importing')).fontSize(13)
-                  .fontColor($r('sys.color.font_secondary'))
+                TextInput({ placeholder: $r('app.string.config_link_placeholder'), text: this.urlInput })
+                  .layoutWeight(1).height(42).fontSize(14)
+                  .type(InputType.Normal)
+                  .enabled(!this.loading)
+                  .accessibilityText($r('app.string.config_link_placeholder'))
+                  .onChange((v: string) => { this.urlInput = v; })
+                Button($r('app.string.config_import'))
+                  .height(42).fontSize(14).fontWeight(FontWeight.Medium)
+                  .padding({ left: 18, right: 18 })
+                  .type(ButtonType.Capsule)
+                  .enabled(!this.loading)
+                  .onClick(() => this.importFromUrl())
               }
-              .width('100%').justifyContent(FlexAlign.Center).padding({ top: 8, bottom: 8 })
+              .width('100%')
+              if (this.loading) {
+                // 等待远程订阅下载时明确告知用户，不用按钮置灰代替进度反馈。
+                Row({ space: 8 }) {
+                  LoadingProgress().width(18).height(18)
+                  Text(isHttpSubscription(this.urlInput) ? $r('app.string.config_downloading') :
+                    $r('app.string.config_importing')).fontSize(12)
+                    .fontColor($r('sys.color.font_secondary'))
+                }
+                .width('100%').justifyContent(FlexAlign.Center).padding({ top: 4, bottom: 2 })
+              }
             }
+            .padding(12)
+            .width('100%')
+            .constraintSize({ maxWidth: 720 })
+            .borderRadius(16)
+            .backgroundColor($r('sys.color.comp_background_primary'))
+
             if (this.profiles.length > 0) {
-              Text($r('app.string.config_swipe_hint')).fontSize(11)
-                .fontColor($r('sys.color.font_tertiary')).width('100%').padding({ top: 4, bottom: 6 })
+              Row({ space: 6 }) {
+                Text($r('app.string.config_section_profiles'))
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_secondary'))
+                Text(String(this.profiles.length))
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                  .borderRadius(8)
+                  .backgroundColor($r('app.color.button_container_background'))
+                Blank()
+                if (this.traffic.trafficMonth.length > 0) {
+                  Text(this.traffic.trafficMonth)
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_tertiary'))
+                }
+              }
+              .width('100%')
+              .constraintSize({ maxWidth: 720 })
+              .padding({ left: 4, right: 4, top: 6 })
+
+              Text($r('app.string.config_swipe_hint'))
+                .fontSize(11)
+                .fontColor($r('sys.color.font_tertiary'))
+                .width('100%')
+                .constraintSize({ maxWidth: 720 })
+                .padding({ left: 4, right: 4, bottom: 2 })
             }
           }
           .width('100%').alignItems(HorizontalAlign.Center)
-          .padding({ top: this.scrollInsets.top + ROOT_TITLE_HEIGHT })
+          .padding({ top: this.scrollInsets.top + ROOT_TITLE_HEIGHT + 6 })
         }
         if (this.loadError.length > 0 && this.profiles.length === 0) {
           ListItem() {
@@ -672,6 +1053,47 @@ export struct ConfigurationPage {
               .swipeAction(this.profileSwipeOptions(p))
           // 包含检查结果、自动检查开关与套餐，避免未变化下载复用陈旧卡片。
           }, (p: Profile) => subscriptionRowKey(p, this.hasRescue(p.uid), this.hasCleanup(p.uid)))
+        }
+        if (this.providers.length > 0) {
+          ListItem() {
+            Column({ space: 8 }) {
+              Row({ space: 6 }) {
+                Text($r('app.string.config_section_providers'))
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_secondary'))
+                Text(String(this.providers.length))
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                  .borderRadius(8)
+                  .backgroundColor($r('app.color.button_container_background'))
+              }
+              .width('100%')
+              .padding({ left: 4, right: 4, top: 8 })
+
+              Column() {
+                ForEach(this.providers, (provider: ProxyProviderItem, index: number) => {
+                  if (index > 0) {
+                    Divider()
+                      .color($r('sys.color.comp_divider'))
+                      .strokeWidth(0.5)
+                      .margin({ left: 60, right: 14 })
+                  }
+                  this.ProviderRow(provider)
+                }, (provider: ProxyProviderItem) =>
+                  provider.name + ':' + provider.iconText + ':' + provider.nodeCount + ':' +
+                  provider.vehicleType + ':' + provider.updatedAt + ':' + provider.usedBytes + ':' + provider.totalBytes)
+              }
+              .width('100%')
+              .backgroundColor($r('sys.color.comp_background_primary'))
+              .borderRadius(16)
+              .clip(true)
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 720 })
+          }.width('100%')
         }
       }
       .width(LayoutPolicy.matchParent).height(LayoutPolicy.matchParent)
@@ -749,12 +1171,14 @@ export struct ConfigurationPage {
 
             Column() {
               this.DetailRow($r('app.string.config_detail_type'), this.editingProfile() ? this.profileTypeText(this.editingProfile() as Profile) : '--')
+              Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5).margin({ left: 14, right: 14 })
               this.DetailRow($r('app.string.config_detail_file'), this.editingProfile()?.file ?? '--')
+              Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5).margin({ left: 14, right: 14 })
               this.DetailRow($r('app.string.config_detail_updated'), this.editingProfile() ? this.updatedText(this.editingProfile() as Profile) : '--')
             }
             .width('100%')
             .backgroundColor($r('sys.color.comp_background_primary'))
-            .borderRadius(14)
+            .borderRadius(16)
             .clip(true)
 
           }
@@ -903,53 +1327,171 @@ export struct ConfigurationPage {
   }
 
   @Builder
+  private ProviderRow(provider: ProxyProviderItem) {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Text(provider.iconText)
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.brand_text'))
+          .maxLines(1)
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(10)
+      .backgroundColor('#14477EFF')
+
+      Column({ space: 3 }) {
+        Row({ space: 6 }) {
+          Text(provider.name)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+          Text($r('app.string.config_provider_nodes', provider.nodeCount))
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_secondary'))
+            .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+            .borderRadius(8)
+            .backgroundColor($r('app.color.button_container_background'))
+            .maxLines(1)
+        }
+        .alignItems(VerticalAlign.Center)
+
+        Text(provider.updatedAt > 0
+          ? provider.vehicleType + ' · ' + this.formatTimestamp(provider.updatedAt)
+          : provider.vehicleType)
+          .fontSize(11)
+          .fontColor($r('sys.color.font_tertiary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      if (provider.totalBytes > 0) {
+        Column({ space: 4 }) {
+          Text(this.formatTrafficBytes(provider.usedBytes) + ' / ' + this.formatTrafficBytes(provider.totalBytes))
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+          Stack({ alignContent: Alignment.Start }) {
+            Row()
+              .width(68)
+              .height(3)
+              .borderRadius(2)
+              .backgroundColor($r('app.color.button_container_background'))
+            Row()
+              .width(Math.max(4, Math.min(68, Math.round(68 * provider.usedBytes / provider.totalBytes))))
+              .height(3)
+              .borderRadius(2)
+              .backgroundColor(provider.usedBytes / provider.totalBytes > 0.85
+                ? $r('app.color.error') : $r('app.color.brand'))
+          }
+          .width(68)
+          .height(3)
+        }
+        .alignItems(HorizontalAlign.End)
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
   ProfileCard(p: Profile) {
-    Column({ space: 6 }) {
+    Column({ space: 8 }) {
       // 卡片主体负责切换；自动检查、恢复与清理按钮放在兄弟区域，
       // 避免点击功能按钮时同时切换当前配置。
-      Row({ space: 10 }) {
-        SymbolGlyph(p.type === ProfileType.Remote ? $r('sys.symbol.link') : $r('sys.symbol.doc_text'))
-          .fontSize(21)
-          .fontColor([$r('app.color.brand')])
-        Column({ space: 3 }) {
+      Row() {
+        Column({ space: 4 }) {
           Row({ space: 6 }) {
-            Text(p.name).fontSize(14).fontWeight(FontWeight.Medium).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(p.name)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
             if ((p.pinnedAt ?? 0) > 0) {
               SymbolGlyph($r('sys.symbol.pin_fill')).fontSize(11).fontColor([$r('app.color.brand')])
                 .accessibilityText($r('app.string.config_pinned'))
             }
             if (p.uid === this.currentUid) {
-              Text($r('app.string.config_current')).fontSize(10).fontColor(Color.White)
-                .padding({ left: 6, right: 6, top: 2, bottom: 2 }).backgroundColor($r('app.color.brand')).borderRadius(8)
+              Text($r('app.string.config_current'))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .backgroundColor($r('app.color.brand'))
+                .borderRadius(8)
+            }
+            Blank()
+            if (this.traffic.trafficMonth.length > 0) {
+              Text(this.formatTrafficBytes(this.profileMonthlyBytes(p.uid)))
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.profileMonthlyBytes(p.uid) > 0 ? $r('app.color.brand_text') : $r('sys.color.font_tertiary'))
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(this.profileMonthlyBytes(p.uid) > 0 ? '#12477EFF' : $r('app.color.button_container_background'))
+                .maxLines(1)
             }
           }
-          if (p.type === ProfileType.Remote) {
-            Text(this.subscriptionText(p)).fontSize(11).fontColor($r('sys.color.font_secondary'))
-            Text(this.checkText(p)).fontSize(10).fontColor($r('sys.color.font_tertiary'))
-          } else {
-            Text($r('app.string.subscription_auto_local_hint'))
-              .fontSize(10).fontColor($r('sys.color.font_tertiary')).width('100%')
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Text(this.profileDesc(p))
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+          if (p.type === ProfileType.Remote && p.extra !== undefined) {
+            Text(this.subscriptionText(p))
+              .fontSize(11)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
-          Text(this.profileDesc(p)).fontSize(11).fontColor($r('sys.color.font_tertiary'))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (p.type === ProfileType.Remote && (p.lastCheckAt ?? 0) > 0) {
+            Text(this.checkText(p))
+              .fontSize(11)
+              .fontColor($r('sys.color.font_tertiary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
         }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       }
       .width('100%')
+      .alignItems(VerticalAlign.Top)
       .accessibilityDescription(p.uid === this.currentUid ?
         $r('app.string.config_current') : $r('app.string.config_enable'))
       .onClick(() => { void this.useProfile(p.uid); })
 
       if (p.type === ProfileType.Remote || this.hasCleanup(p.uid) || this.hasRescue(p.uid)) {
-        Column({ space: 3 }) {
+        Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5)
+        Column({ space: 6 }) {
           if (p.type === ProfileType.Remote) {
-            Button(!canAutomaticallyCheck(p) ? $r('app.string.subscription_auto_https_only') :
-              p.autoUpdate === true ? $r('app.string.subscription_auto_on') : $r('app.string.subscription_auto_off'))
-              .buttonStyle(ButtonStyleMode.TEXTUAL).fontSize(11)
-              .enabled(!this.automaticChanging && this.recoveringUid.length === 0 && canAutomaticallyCheck(p))
-              .accessibilityDescription($r('app.string.subscription_auto_hint'))
-              .onClick(() => this.toggleAutomatic(p))
-            Text($r('app.string.subscription_auto_visible_hint')).fontSize(10)
-              .fontColor($r('sys.color.font_tertiary')).width('100%')
+            Row({ space: 8 }) {
+              Button(!canAutomaticallyCheck(p) ? $r('app.string.subscription_auto_https_only') :
+                p.autoUpdate === true ? $r('app.string.subscription_auto_on') : $r('app.string.subscription_auto_off'))
+                .buttonStyle(ButtonStyleMode.TEXTUAL)
+                .fontSize(12)
+                .height(28)
+                .padding({ left: 10, right: 10 })
+                .borderRadius(14)
+                .backgroundColor(p.autoUpdate === true ? '#14477EFF' : $r('app.color.button_container_background'))
+                .enabled(!this.automaticChanging && this.recoveringUid.length === 0 && canAutomaticallyCheck(p))
+                .accessibilityDescription($r('app.string.subscription_auto_hint'))
+                .onClick(() => this.toggleAutomatic(p))
+            }
+            .width('100%')
           }
           if (this.hasCleanup(p.uid)) {
             Text($r('app.string.subscription_cleanup_pending')).fontSize(11).fontColor($r('app.color.warning'))
@@ -968,11 +1510,11 @@ export struct ConfigurationPage {
               .accessibilityDescription($r('app.string.subscription_rescue_confirm'))
               .onClick(() => { void this.restoreProfile(p); })
           }
-        }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 31 })
+        }.alignItems(HorizontalAlign.Start).width('100%')
       }
     }
     .alignItems(HorizontalAlign.Start).padding(12).width('100%')
-    .backgroundColor($r('sys.color.comp_background_primary')).borderRadius(14)
+    .backgroundColor($r('sys.color.comp_background_primary')).borderRadius(16)
     .border({ width: 1, color: p.uid === this.currentUid ? $r('app.color.brand') : Color.Transparent })
   }
 }

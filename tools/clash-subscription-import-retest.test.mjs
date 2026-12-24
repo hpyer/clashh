@@ -53,10 +53,11 @@ test('unsupported node within Standard list refuses partial config and keeps det
 test('HTTP status failures do not guess the QR is not a VPN node and do not persist',async()=>{
  const f=fixture('',404);await assert.rejects(f.repo.importFromUrlInternal('https://fixture.invalid/sub/synthetic'),/profile_repo_download_failed/);assert.equal(f.saved(),undefined);
 });
-test('automatic-check help is visible and local/node profiles explain missing control',()=>{
+test('automatic-check control retains accessibility description and omits empty quota or check rows',()=>{
  const page=read('pages/ConfigurationPage.ets');
- assert.match(page,/Text\(\$r\('app.string.subscription_auto_visible_hint'\)\)/);
- assert.match(page,/Text\(\$r\('app.string.subscription_auto_local_hint'\)\)/);
+ assert.match(page,/accessibilityDescription\(\$r\('app\.string\.subscription_auto_hint'\)\)/);
+ assert.match(page,/p\.type === ProfileType\.Remote && p\.extra !== undefined/);
+ assert.match(page,/p\.type === ProfileType\.Remote && \(p\.lastCheckAt \?\? 0\) > 0/);
 });
 
 test('successful deletion notifies homepage only after persistence, failure does not publish',async()=>{

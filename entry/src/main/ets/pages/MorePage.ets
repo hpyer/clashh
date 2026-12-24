@@ -90,17 +90,24 @@ export struct MorePage {
   private ToolRoot() {
     Stack({ alignContent: Alignment.Top }) {
       Scroll() {
-        Column({ space: 12 }) {
+        Column({ space: 14 }) {
           ForEach(this.groups, (group: MoreGroup) => {
             Column({ space: 8 }) {
               Text(group.title)
                 .fontSize(12)
+                .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_secondary'))
                 .width('100%')
-                .padding({ left: 4 })
+                .padding({ left: 6 })
               // 工具入口一行一个，自上而下排列。
               Column() {
-                ForEach(group.items, (item: MoreItem) => {
+                ForEach(group.items, (item: MoreItem, index: number) => {
+                  if (index > 0) {
+                    Divider()
+                      .color($r('sys.color.comp_divider'))
+                      .strokeWidth(0.5)
+                      .margin({ left: 62, right: 14 })
+                  }
                   this.EntryRow(item)
                 }, (item: MoreItem) => item.route)
               }
@@ -111,13 +118,12 @@ export struct MorePage {
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
-            .margin({ top: 8 })
           }, (group: MoreGroup) => group.key)
           Text($r('app.string.tools_footer'))
             .fontSize(11)
-            .fontColor($r('sys.color.font_secondary'))
+            .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
-            .padding({ left: 4, top: 4 })
+            .padding({ left: 6, right: 6, top: 2 })
         }
         .padding({ left: isWidePhoneBreakpoint(this.widthBp) ? 16 : 12,
           right: isWidePhoneBreakpoint(this.widthBp) ? 16 : 12, top: ROOT_TITLE_HEIGHT + this.scrollInsets.top + 8,
@@ -161,15 +167,32 @@ export struct MorePage {
   @Builder
   private EntryRow(item: MoreItem) {
     Row({ space: 12 }) {
-      SymbolGlyph(item.icon).fontSize(21).fontColor([$r('app.color.brand')])
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(item.icon)
+          .fontSize(18)
+          .fontColor([$r('app.color.brand')])
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(10)
+      .backgroundColor('#14477EFF')
+
       Column({ space: 2 }) {
-        Text(item.title).fontSize(15).fontColor($r('sys.color.font_primary'))
-        Text(item.desc).fontSize(11).fontColor($r('sys.color.font_secondary'))
+        Text(item.title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text(item.desc)
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([$r('sys.color.font_secondary')])
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([$r('sys.color.font_tertiary')])
     }
-    .padding(14)
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .width('100%')
+    .alignItems(VerticalAlign.Center)
     .accessibilityText(item.title)
     .accessibilityDescription(item.desc)
     .onClick(() => {
