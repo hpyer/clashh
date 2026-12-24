@@ -63,7 +63,11 @@ function isBuiltinExit(name: string, entry: RuntimeProxyLike): boolean {
   return false;
 }
 
-/** 沿 now 选择链解析到真实叶子；缺失、循环、空组和内置策略均返回空串。 */
+/**
+ * 沿 now 选择链解析到真实叶子；缺失、循环、空组和内置策略均返回空串。
+ * 注意：使用 proxy-providers 时，供应商节点存在于 group.all 中，但不在 mihomo 的
+ * tunnel.Proxies() 顶层映射里；只要 now 属于当前组的 all 成员且非内置策略，即为真实可用节点。
+ */
 export function resolveExitLeaf(proxies: Record<string, Object>, name: string,
   visited: Set<string> = new Set<string>()): string {
   if (name.length === 0 || visited.has(name)) return '';
@@ -71,7 +75,13 @@ export function resolveExitLeaf(proxies: Record<string, Object>, name: string,
   if (entry === null) return '';
   visited.add(name);
   if (typeof entry.now === 'string') {
-    return entry.now.length > 0 ? resolveExitLeaf(proxies, entry.now, visited) : '';
+    if (entry.now.length === 0) return '';
+    const child = proxyEntry(proxies, entry.now);
+    if (child === null) {
+      if (BUILTIN_EXIT_NAMES.indexOf(entry.now) >= 0 || entry.now === GLOBAL_GROUP) return '';
+      return memberNames(entry).indexOf(entry.now) >= 0 ? entry.now : '';
+    }
+    return resolveExitLeaf(proxies, entry.now, visited);
   }
   if (isBuiltinExit(name, entry)) return '';
   return name;
@@ -87,7 +97,45 @@ export function isUsableGlobalExit(proxies: Record<string, Object>, name: string
   return resolveExitLeaf(proxies, name).length > 0;
 }
 
-/** 与首页/卡片相同的规则主组：优先未被其他组引用的首个非 GLOBAL 组。 */
+/**
+ * 沿 now 链寻找第一个可直接作为 GLOBAL 成员的有效出口：
+ * mihomo 不会把 hidden: true 的代理组放进 GLOBAL.all，但它们选中的子组或叶子节点
+ * 通常在 GLOBAL.all 中；逐层展开可避免隐藏组导致“没有可用的出口节点”。
+ */
+export function resolveUsableGlobalCandidate(proxies: Record<string, Object>, name: string): string {
+  const visited = new Set<string>();
+  let cursor = name;
+  while (cursor.length > 0 && !visited.has(cursor)) {
+    visited.add(cursor);
+    if (isUsableGlobalExit(proxies, cursor)) {
+      return cursor;
+    }
+    const entry = proxyEntry(proxies, cursor);
+    if (entry === null || typeof entry.now !== 'string' || entry.now.length === 0) {
+      return '';
+    }
+    cursor = entry.now;
+  }
+  return '';
+}
+
+function groupGlobalCandidate(proxies: Record<string, Object>, group: RuntimeProxyLike): string {
+  if (typeof group.now === 'string' && group.now.length > 0) {
+    const resolved = resolveUsableGlobalCandidate(proxies, group.now);
+    if (resolved.length > 0) return resolved;
+  }
+  if (typeof group.name === 'string' && isUsableGlobalExit(proxies, group.name)) {
+    return group.name;
+  }
+  return '';
+}
+
+/**
+ * 推导规则主组的当前出口：
+ * 1. 优先选未被其他组引用且能解析到有效 GLOBAL 出口的组（兼容多个顶层分流组并存，避免被“国内直连/广告拦截”截胡）；
+ * 2. 若所有未引用组都指向直连/拒绝，则选择被引用最多的 Selector 组（真实订阅里“节点选择”常被多个分流组引用）的有效出口；
+ * 3. 仍无匹配时退回首个未引用组或首个组，由调用方按规则判定是否可用。
+ */
 export function primaryRuleSelection(proxies: Record<string, Object>): string {
   const groups: RuntimeProxyLike[] = [];
   const values = Object.values(proxies);
@@ -98,16 +146,44 @@ export function primaryRuleSelection(proxies: Record<string, Object>): string {
     if (typeof entry.name !== 'string' || entry.name === GLOBAL_GROUP || typeof entry.now !== 'string') continue;
     groups.push(entry);
   }
-  const referenced: Record<string, boolean> = {};
+  const refCount: Record<string, number> = {};
   for (let i = 0; i < groups.length; i++) {
     const members = memberNames(groups[i]);
-    for (let j = 0; j < members.length; j++) referenced[members[j]] = true;
+    for (let j = 0; j < members.length; j++) {
+      const m = members[j];
+      refCount[m] = (refCount[m] ?? 0) + 1;
+    }
   }
-  let root: RuntimeProxyLike | null = null;
+  let firstUnreferenced: RuntimeProxyLike | null = null;
   for (let i = 0; i < groups.length; i++) {
-    if (!referenced[groups[i].name as string]) { root = groups[i]; break; }
+    const g = groups[i];
+    if ((refCount[g.name as string] ?? 0) === 0) {
+      if (firstUnreferenced === null) firstUnreferenced = g;
+      const candidate = groupGlobalCandidate(proxies, g);
+      if (candidate.length > 0) {
+        return candidate;
+      }
+    }
   }
-  if (root === null && groups.length > 0) root = groups[0];
+  let bestReferencedSelector: RuntimeProxyLike | null = null;
+  let bestRefs = 0;
+  let bestCandidate = '';
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const refs = refCount[g.name as string] ?? 0;
+    if (refs > bestRefs && g.type === 'Selector') {
+      const candidate = groupGlobalCandidate(proxies, g);
+      if (candidate.length > 0) {
+        bestReferencedSelector = g;
+        bestRefs = refs;
+        bestCandidate = candidate;
+      }
+    }
+  }
+  if (bestReferencedSelector !== null && bestCandidate.length > 0) {
+    return bestCandidate;
+  }
+  const root = firstUnreferenced ?? (groups.length > 0 ? groups[0] : null);
   return root !== null && typeof root.now === 'string' ? root.now : '';
 }
 
@@ -126,8 +202,8 @@ export function resolveGlobalExit(proxies: Record<string, Object>,
     }
     return { source: 'saved-unavailable', name: '' };
   }
-  const inherited = primaryRuleSelection(proxies);
-  if (!isUsableGlobalExit(proxies, inherited)) {
+  const inherited = resolveUsableGlobalCandidate(proxies, primaryRuleSelection(proxies));
+  if (inherited.length === 0) {
     return { source: 'unavailable', name: '' };
   }
   return { source: 'inherited', name: inherited };

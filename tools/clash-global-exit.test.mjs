@@ -76,6 +76,37 @@ test('the first non-GLOBAL unreferenced rule group is the primary group', () => 
   assert.deepEqual(policy.resolveGlobalExit(cyclic, {}), {source: 'unavailable', name: ''});
 });
 
+test('proxy-providers groups whose leaf nodes are not in top-level proxies map still resolve for Global mode', () => {
+  const providerTable = {
+    GLOBAL: {name: 'GLOBAL', type: 'Selector', now: 'DIRECT', all: ['DIRECT', 'REJECT', '节点选择', '国内直连']},
+    '国内直连': {name: '国内直连', type: 'Selector', now: 'DIRECT', all: ['DIRECT', '节点选择']},
+    '节点选择': {name: '节点选择', type: 'Selector', now: '自动选择', all: ['自动选择', '香港 01', '新加坡 01']},
+    '自动选择': {name: '自动选择', type: 'URLTest', now: '香港 01', all: ['香港 01', '新加坡 01'], hidden: true},
+    DIRECT: {name: 'DIRECT', type: 'Direct'},
+    REJECT: {name: 'REJECT', type: 'Reject'},
+  };
+  assert.equal(policy.resolveExitLeaf(providerTable, '节点选择'), '香港 01');
+  assert.deepEqual(policy.resolveGlobalExit(providerTable, {}), {source: 'inherited', name: '节点选择'});
+});
+
+test('multi-group subscription with unreferenced DIRECT/REJECT groups inherits referenced main Selector', () => {
+  const sub = {
+    GLOBAL: {name: 'GLOBAL', type: 'Selector', now: 'DIRECT', all: ['DIRECT', 'REJECT', 'AdBlock', 'Domestic', 'Proxy', 'Streaming', 'hk-1']},
+    AdBlock: {name: 'AdBlock', type: 'Selector', now: 'REJECT', all: ['REJECT', 'DIRECT']},
+    Domestic: {name: 'Domestic', type: 'Selector', now: 'DIRECT', all: ['DIRECT', 'Proxy']},
+    Streaming: {name: 'Streaming', type: 'Selector', now: 'Proxy', all: ['Proxy', 'hk-1']},
+    Proxy: {name: 'Proxy', type: 'Selector', now: 'hk-1', all: ['hk-1', 'DIRECT']},
+    DIRECT: {name: 'DIRECT', type: 'Direct'},
+    REJECT: {name: 'REJECT', type: 'Reject'},
+    'hk-1': {name: 'hk-1', type: 'Vless'},
+  };
+  assert.deepEqual(policy.resolveGlobalExit(sub, {}), {source: 'inherited', name: 'Proxy'});
+
+  // Even when all unreferenced groups currently point to DIRECT/REJECT, a referenced Selector's usable exit is inherited.
+  sub.Streaming.now = 'DIRECT';
+  assert.deepEqual(policy.resolveGlobalExit(sub, {}), {source: 'inherited', name: 'hk-1'});
+});
+
 test('automatic inheritance rejects built-in policy endpoints, missing nodes and cycles', () => {
   for (const selected of ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS', 'PASS-RULE', 'COMPATIBLE', 'removed-node', '', 'Rules']) {
     const table = runtimeTable();
@@ -97,13 +128,20 @@ test('automatic inheritance rejects built-in policy endpoints, missing nodes and
   assert.deepEqual(policy.resolveGlobalExit({}, {}), {source: 'unavailable', name: ''});
 });
 
-test('inherited route must be a direct GLOBAL member', () => {
+test('hidden group not in GLOBAL unwraps to its usable direct GLOBAL leaf', () => {
   const table = runtimeTable();
   table.Hidden = {name: 'Hidden', type: 'Fallback', now: 'node-a', all: ['node-a', 'node-b']};
   table.Rules.now = 'Hidden';
   table.Rules.all.push('Hidden');
   assert.equal(policy.resolveExitLeaf(table, 'Hidden'), 'node-a');
-  assert.deepEqual(policy.resolveGlobalExit(table, {}), {source: 'unavailable', name: ''});
+  assert.deepEqual(policy.resolveGlobalExit(table, {}), {source: 'inherited', name: 'node-a'});
+
+  // If neither the hidden group, its leaf, nor the selector is in GLOBAL, it remains unavailable.
+  const isolated = runtimeTable();
+  isolated.GLOBAL.all = ['DIRECT', 'REJECT'];
+  isolated.Hidden = {name: 'Hidden', type: 'Fallback', now: 'node-a', all: ['node-a']};
+  isolated.Rules.now = 'Hidden';
+  assert.deepEqual(policy.resolveGlobalExit(isolated, {}), {source: 'unavailable', name: ''});
 });
 
 test('manual Global choices are preserved, including explicit DIRECT/REJECT, without falling back', () => {
