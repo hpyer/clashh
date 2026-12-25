@@ -58,12 +58,12 @@ ClashH 的接口分为两层：
 | --- | --- | --- |
 | `getVersion` | `() => string` | 内核版本 JSON：`{"version":"..."}` |
 | `getMemory` | `() => Promise<string>` | Go 内存占用 JSON：`MemoryInfo` |
-| `getProxies` | `() => string` | 代理表 JSON：`{ "proxies": { ... } }` |
+| `getProxies` | `() => string` | 代理表 JSON：`{ "proxies": { ... } }`（合并顶层 `tunnel.Proxies()` 与 `tunnel.Providers()` 外部节点，不覆盖同名代理组） |
 | `getTraffic` | `() => string` | 实时流量 JSON：`TrafficInfo` |
 | `getTotalTraffic` | `() => string` | 累计流量 JSON：`TotalTrafficInfo` |
 | `resetTraffic` | `() => void` | 重置累计流量计数 |
 | `changeProxy` | `(params: string) => Promise<string>` | 切换节点；`params` 为 `ChangeProxyRequest` JSON。成功返回空串，失败返回错误文本 |
-| `asyncTestDelay` | `(params: string) => Promise<string>` | 单节点测速；`params` 为 `DelayRequest` JSON，返回 `{"delay":<ms>}`，超时为 `{"delay":-1}` |
+| `asyncTestDelay` | `(params: string) => Promise<string>` | 单节点测速（同时检索顶层代理与 `proxy-providers` 外部节点）；`params` 为 `DelayRequest` JSON，返回 `{"delay":<ms>}`，超时为 `{"delay":-1}` |
 | `getConnections` | `() => string` | 连接列表 JSON：`ConnectionsResponse` |
 | `closeConnections` | `() => boolean` | 关闭全部连接 |
 | `closeConnection` | `(connectionId: string) => boolean` | 关闭指定连接 |
@@ -106,6 +106,7 @@ ArkTS `SocketProxyService` 提供，Go 侧 `startIpc` 未启用。
   - 多字节字符：切帧只看 `0x0A`，UTF-8 续字节不会出现 `0x0A`，中文/emoji 跨 message 不会乱码；
   - 空帧（连续分隔符）忽略。
 - 不使用文本 `EOF` 作为分隔符：帧内 JSON 字符串可能包含 `"EOF"`，按文本切分会误截断。
+- 写串行化：客户端（`ClashClient`）与服务端（`ClashVpnService`）对同一 LocalSocket 的 `send` 均通过串行队列写入，避免并发请求在异步发送时触发冲突或帧交错。
 - 帧实现见 `proxy_core/src/main/ets/core/RpcFraming.ets`。
 
 ### 2.2 限长与并发
@@ -233,8 +234,8 @@ ArkTS `SocketProxyService` 提供，Go 侧 `startIpc` 未启用。
   服务端不再重载配置，避免一次连接流程解析两遍配置。
 - `SetSystemDns`：只接受字符串。
 - `SetLogObserver`：注册后每条日志以 `key=0`、`method=22` 推送，`result` 为 `LogInfo` JSON。
-- `HealthCheckBatch`：`namesJson` 是节点名数组的 JSON 字符串；服务端每批 8 个节点并发测速，
-  返回各节点 `asyncTestDelay` 结果的 JSON 数组。
+- `HealthCheck`：单节点测速，服务端固定传内核超时 `3000ms`；UI 侧批量与全量测速由客户端滑动窗口并发池（10 并发）逐项调用 `HealthCheck` 并合并节流刷新，单节点失败不影响同批其他节点。
+- `HealthCheckBatch`：`namesJson` 是节点名数组的 JSON 字符串；服务端采用 10 并发滑动窗口执行 `asyncTestDelay`，返回各节点结果的 JSON 数组。
 - 未实现的方法（7、8、17、18、28、29、31）统一返回 `暂不支持的 RPC 方法: <method>`。
 
 ### 2.7 Go 侧 IPC 说明
