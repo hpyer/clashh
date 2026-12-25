@@ -1117,7 +1117,7 @@ class ClashVpnServiceImpl extends ClashVpnService {
   private async testDelay(proxyName: string): Promise<string> {
     return asyncTestDelay(JSON.stringify({
       'proxy-name': proxyName,
-      timeout: 5000,
+      timeout: 3000,
       'test-url': DEFAULT_TEST_URL
     } as DelayRequest));
   }
@@ -1125,16 +1125,21 @@ class ClashVpnServiceImpl extends ClashVpnService {
   private async testDelayBatch(request: RpcRequest): Promise<string> {
     const encoded = this.stringParam(request, 0, I18n.t('rpc_param_batch'));
     const names = JSON.parse(encoded) as string[];
-    // 分批测速：上百节点同时发起会形成并发风暴，挤占内核 RPC 通道拖慢其它请求。
-    const batchSize = 8;
-    const delays: string[] = [];
-    for (let i = 0; i < names.length; i += batchSize) {
-      const chunk = names.slice(i, i + batchSize);
-      const results = await Promise.all(chunk.map(async (name: string) => this.testDelay(name)));
-      for (const result of results) {
-        delays.push(result);
+    // 滑动窗口并发测速：避免并发风暴与固定分批的队头阻塞。
+    const concurrency = Math.min(10, names.length);
+    const delays: string[] = new Array<string>(names.length);
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (cursor < names.length) {
+        const index = cursor++;
+        delays[index] = await this.testDelay(names[index]);
       }
+    };
+    const workers: Promise<void>[] = [];
+    for (let i = 0; i < concurrency; i++) {
+      workers.push(worker());
     }
+    await Promise.all(workers);
     return '[' + delays.join(',') + ']';
   }
 

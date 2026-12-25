@@ -86,10 +86,21 @@ export class HomeProxyListDataSource implements IDataSource {
       if (!open) continue;
       for (let n = 0; n < group.all.length; n++) {
         const name = group.all[n];
-        let display = delayCache.get(name);
-        if (display === undefined) {
-          display = delayOf(name);
-          delayCache.set(name, display);
+        // 若成员是子代理组，按其解析后的最终出口节点同步延迟，保证与子组内节点一致。
+        const childRoute = routes?.get(name);
+        const delayTarget = (childRoute !== undefined && childRoute.exit.length > 0) ? childRoute.exit : name;
+        let display: DelayDisplay;
+        if (delayTarget === 'DIRECT' || delayTarget === 'REJECT' ||
+          delayTarget === 'REJECT-DROP' || delayTarget === 'PASS') {
+          display = { state: 'unknown', value: -1 };
+        } else {
+          const cached = delayCache.get(delayTarget);
+          if (cached !== undefined) {
+            display = cached;
+          } else {
+            display = delayOf(delayTarget);
+            delayCache.set(delayTarget, display);
+          }
         }
         const node = row('node', group.name, name);
         node.icon = proxies[name]?.type ?? '';
