@@ -222,3 +222,46 @@ func runtimeProfileWithDNS(base config.RawConfig, customDNS string) *config.RawC
 	}
 	return &base
 }
+
+// allProxiesWithProviders：合并顶层 proxies 与全部 proxy-providers 中的真实节点，
+// 确保前端 /proxies 能拿到外部供应商节点的协议类型与延迟历史，且不覆盖同名代理组。
+func allProxiesWithProviders(proxies map[string]C.Proxy, providers map[string]P.ProxyProvider) map[string]C.Proxy {
+	merged := make(map[string]C.Proxy, len(proxies))
+	for name, proxy := range proxies {
+		merged[name] = proxy
+	}
+	for _, provider := range providers {
+		if provider == nil {
+			continue
+		}
+		for _, proxy := range provider.Proxies() {
+			if proxy == nil {
+				continue
+			}
+			name := proxy.Name()
+			if _, exists := merged[name]; !exists {
+				merged[name] = proxy
+			}
+		}
+	}
+	return merged
+}
+
+// lookupProxy：先按名称查顶层 proxies，再查全部 proxy-providers 中的真实节点。
+// 这样对外部供应商节点测速时不会因为不在 tunnel.Proxies() 而直接返回超时。
+func lookupProxy(proxies map[string]C.Proxy, providers map[string]P.ProxyProvider, name string) C.Proxy {
+	if proxy := proxies[name]; proxy != nil {
+		return proxy
+	}
+	for _, provider := range providers {
+		if provider == nil {
+			continue
+		}
+		for _, proxy := range provider.Proxies() {
+			if proxy != nil && proxy.Name() == name {
+				return proxy
+			}
+		}
+	}
+	return nil
+}

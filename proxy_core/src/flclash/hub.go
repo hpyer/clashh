@@ -232,11 +232,11 @@ func GetVpnOptions() string {
 // 数据查询
 // ---------------------------------------------------------------------------
 
-// handleGetProxies：获取代理列表（JSON）
+// handleGetProxies：获取代理列表（JSON，包含 proxy-providers 中的真实节点）
 func handleGetProxies() string {
 	// adapter.Proxy 自带 MarshalJSON，可完整输出代理组的 now/all、节点历史与能力信息。
 	data, _ := json.Marshal(map[string]any{
-		"proxies": tunnel.Proxies(),
+		"proxies": allProxiesWithProviders(tunnel.Proxies(), tunnel.Providers()),
 		"mode":    tunnel.Mode().String(),
 	})
 	return string(data)
@@ -284,7 +284,7 @@ func handleAsyncTestDelay(data string, fn func(string)) {
 		fn(delayResult(-1))
 		return
 	}
-	proxy := tunnel.Proxies()[params.ProxyName]
+	proxy := lookupProxy(tunnel.Proxies(), tunnel.Providers(), params.ProxyName)
 	if proxy == nil {
 		fn(delayResult(-1))
 		return
