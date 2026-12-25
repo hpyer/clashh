@@ -60,6 +60,8 @@ export class ClashClient {
   private connectingPromise: Promise<void> | null = null;
   /** 连接代际：断开立即失效旧 connect/close/message，晚到回调不得覆盖新连接。 */
   private connectionEpoch: number = 0;
+  /** 同一 LocalSocket 的请求必须串行 send，避免并发写 socket 失败或帧交错。 */
+  private sendQueue: Promise<void> = Promise.resolve();
 
   private constructor() {
   }
@@ -103,6 +105,7 @@ export class ClashClient {
     this.setState(ClashClientState.Connecting);
     this.socketPath = `${context.filesDir}/${socketName}`;
     this.frameDecoder.reset();
+    this.sendQueue = Promise.resolve();
     try {
       await openedClient.connect({ address: { address: this.socketPath }, timeout: 3000 });
       // stop 可以在平台 connect 尚未返回时发生；旧连接成功也不允许复活。
@@ -138,6 +141,7 @@ export class ClashClient {
     this.client = null;
     this.connectingPromise = null;
     this.frameDecoder.reset();
+    this.sendQueue = Promise.resolve();
     this.rejectPendingRequests(I18n.t('rpc_disconnected'));
     this.setState(ClashClientState.Disconnected);
     if (closingClient) {
@@ -182,15 +186,13 @@ export class ClashClient {
         reject(new Error(I18n.t('rpc_frame_too_large', RPC_MAX_FRAME_BYTES)));
         return;
       }
+      const epoch = this.connectionEpoch;
       const timer = setTimeout(() => {
         this.pendingRequests.delete(key);
         reject(new Error(I18n.t('rpc_request_timeout', RpcMethod[method])));
       }, timeoutMs);
       this.pendingRequests.set(key, { resolve: resolve, reject: reject, timer: timer });
-      client.send({
-        data: frame,
-        encoding: 'utf-8'
-      }).catch((e: Error) => {
+      this.enqueueSend(client, epoch, frame).catch((e: Error) => {
         const pending = this.pendingRequests.get(key);
         if (pending) {
           clearTimeout(pending.timer);
@@ -199,6 +201,22 @@ export class ClashClient {
         reject(e);
       });
     });
+  }
+
+  /** 串行写入 LocalSocket，防止并发 request() 同时调用 client.send() 触发冲突或帧交错。 */
+  private enqueueSend(client: socket.LocalSocket, epoch: number, frame: ArrayBuffer): Promise<void> {
+    const previous = this.sendQueue;
+    const task = previous.then(async (): Promise<void> => {
+      if (epoch !== this.connectionEpoch || this.client !== client) {
+        throw new Error(I18n.t('rpc_disconnected'));
+      }
+      await client.send({
+        data: frame,
+        encoding: 'utf-8'
+      });
+    });
+    this.sendQueue = task.catch((): void => {});
+    return task;
   }
 
   /** 注册消息回调（服务端推送的消息） */
@@ -292,6 +310,7 @@ export class ClashClient {
     console.error('[ClashClient] RPC 分帧错误，断开连接: code=' + String(errorCode) +
       ', buffered=' + String(buffered));
     this.frameDecoder.reset();
+    this.sendQueue = Promise.resolve();
     const closingClient = this.client;
     this.client = null;
     this.rejectPendingRequests(I18n.t('rpc_framing_disconnected'));
@@ -309,6 +328,7 @@ export class ClashClient {
   private handleClose(): void {
     this.client = null;
     this.frameDecoder.reset();
+    this.sendQueue = Promise.resolve();
     this.rejectPendingRequests(I18n.t('rpc_connection_closed'));
     this.setState(ClashClientState.Disconnected);
   }
