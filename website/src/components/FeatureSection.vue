@@ -227,7 +227,7 @@ function onDialogClick(event) {
                   :key="activeShot.src"
                   :src="activeShot.src"
                   :alt="'历史版本界面示意：' + activeShot.alt"
-                  width="1257"
+                  width="964"
                   height="2048"
                   decoding="async"
                 />
@@ -291,7 +291,7 @@ function onDialogClick(event) {
         <button class="lightbox__close" type="button" aria-label="关闭截图预览" @click="closeLightbox">
           <AppIcon name="close" :size="20" />
         </button>
-        <img :src="modalShot.src" :alt="'历史版本界面示意：' + modalShot.alt" width="1257" height="2048" />
+        <img :src="modalShot.src" :alt="'历史版本界面示意：' + modalShot.alt" width="964" height="2048" />
         <p class="lightbox__meta">
           <b>{{ modalShot.label }}</b>
           {{ modalShot.caption }}
