@@ -6,7 +6,7 @@ import { Want, common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { sanitizeSubscriptionConfig } from '../utils/ConfigSanitizer';
-import { parseConfigContentAsync } from '../service/ProfileInput';
+import { parseProfileCached } from '../service/ProfileCache';
 import {
   defaultDnsConfig, defaultTunConfig, normalizeSnifferConfig, withDefaults
 } from '../utils/ConfigDefaults';
@@ -894,7 +894,9 @@ class ClashVpnServiceImpl extends ClashVpnService {
 
     let rawConfig: Record<string, Object | undefined>;
     try {
-      rawConfig = await parseConfigContentAsync(yamlContent);
+      const parsed = await parseProfileCached(this.context.cacheDir, profileId, yamlContent);
+      rawConfig = parsed.config;
+      lap(parsed.hit ? 'cacheHit' : 'cacheMiss');
     } catch (error) {
       // 不把 yaml 解析器原文带出去：它可能包含出错行中的节点 password/uuid/server。
       throw new Error(I18n.t('vpn_profile_yaml_parse_failed'));
@@ -902,7 +904,6 @@ class ClashVpnServiceImpl extends ClashVpnService {
     if (!rawConfig || typeof rawConfig !== 'object') {
       throw new Error(I18n.t('vpn_profile_invalid_yaml'));
     }
-    lap('parseYaml');
     sanitizeSubscriptionConfig(rawConfig, this.optionState.mixedPort ?? 0);
     // 参考内核并不导出 setState，运行参数应在加载配置时合并，
     // 避免 VPN 扩展因引用不存在的 NAPI 函数而整个加载失败。
