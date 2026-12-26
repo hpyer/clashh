@@ -136,7 +136,7 @@ test('tapping Global opens a node-only selector without applying a mode until a 
     ';return Home.prototype.setMode;')(I18n);
   for (const mode of ['rule','direct']) {
     const events = [];
-    const vm = {expanded:new Set(),needsGlobalChoice:()=>true,
+    const vm = {liveLoaded:true,expanded:new Set(),needsGlobalChoice:()=>true,
       toggleGroup(name){this.expanded.add(name);},setMode:async target=>events.push(target)};
     const page = {vm,mode,toast:key=>events.push(key),syncViewState:()=>{}};
     await setMode.call(page,'global');
