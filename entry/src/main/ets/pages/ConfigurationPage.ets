@@ -9,7 +9,7 @@ import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
-import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { parseYaml } from '../utils/YamlParser';
 import { ProfileRepository, ProfileStoreData, ProfilePresentationData } from '../service/ProfileRepository';
 import { VpnControlService, VpnStopResult } from '../service/VpnControlService';
@@ -600,6 +600,7 @@ export struct ConfigurationPage {
   /** 扫码导入（调用 @kit.ScanKit） */
   async scanQR(): Promise<void> {
     try {
+      // 默认 Scan Kit 界面使用系统托管相机，应用无需声明 CAMERA 权限。
       if (!canIUse('SystemCapability.Multimedia.Scan.Core')) {
         this.toast(I18n.t('config_scan_unsupported'));
         return;
@@ -610,14 +611,13 @@ export struct ConfigurationPage {
         enableAlbum: true
       };
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const permissionResult = await abilityAccessCtrl.createAtManager()
-        .requestPermissionsFromUser(ctx, ['ohos.permission.CAMERA']);
-      if (permissionResult.authResults[0] !== 0) {
-        this.toast(I18n.t('config_camera_required'));
-        return;
-      }
       if (canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) {
+        if (deviceInfo.apiAvailable('26.0.0') && !scanCore.isDefaultScanSupported()) {
+          this.toast(I18n.t('config_scan_unsupported'));
+          return;
+        }
         const result = await scanBarcode.startScanForResult(ctx, options);
+        // 仅消费解码文本，应用不落盘原始相机帧或所选图片。
         const url = this.parseScanResult(result.originalValue);
         if (url) {
           this.urlInput = url;
