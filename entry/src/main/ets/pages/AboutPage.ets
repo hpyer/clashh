@@ -1,3 +1,4 @@
+import { PrivacyPolicyLink } from '../components/PrivacyPolicyView';
 // AboutPage：关于
 import { immersiveRootTitle, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
 import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
@@ -57,6 +58,9 @@ export struct AboutPage {
               this.InfoItem($r('app.string.about_license'), 'GPL-3.0')
               this.InfoItem($r('app.string.about_author'), 'Hpyer')
               this.InfoItem($r('app.string.about_original_author'), 'LanceC417')
+              Divider().color($r('sys.color.font_tertiary')).opacity(0.15)
+                .margin({ left: 14, right: 14 })
+              PrivacyPolicyLink()
               Divider().color($r('sys.color.font_tertiary')).opacity(0.15)
                 .margin({ left: 14, right: 14 })
               this.ProjectLink($r('app.string.experience_source'), CLASHH_SOURCE)
