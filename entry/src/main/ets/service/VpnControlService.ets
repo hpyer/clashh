@@ -16,7 +16,7 @@ import { isOwnVpnActive } from './VpnNetworkStatus';
 import { resetWarmUp } from './CoreSession';
 import { VpnConnectGate, waitForNetworkEvidence } from './VpnPresence';
 import { isProfileRestoreInProgress } from './BackupRestoreGate';
-import { acquireConnectionLease, tryAcquireProfileLease, releaseProfileLease } from './ProfileOperationLease';
+import { acquireConnectionLease, tryAcquireProfileLease, releaseProfileLease, hasActiveDelayProbes } from './ProfileOperationLease';
 
 const TAG = 'VpnControlService';
 const VPN_CONSENT_DEADLINE_MS = 30000;
@@ -243,6 +243,10 @@ export class VpnControlService {
    * 表现为「放着放着 VPN 自己断了」。必须显式判 === false。
    */
   static async releaseWarmCore(context: common.UIAbilityContext, reason: string): Promise<void> {
+    if (hasActiveDelayProbes()) {
+      VpnControlService.scheduleCoreRelease(context);
+      return;
+    }
     // 更新、预览和救援可能使用内核；释放也持有同一租约，避免交叉销毁。
     const operationToken = tryAcquireProfileLease();
     if (operationToken === 0) {
@@ -268,6 +272,11 @@ export class VpnControlService {
       const intent = await new VpnSessionStore(context).read();
       if (intent.desired || connectGate.isConnecting()) {
         // 用户意图仍是连接（可能正在自动恢复），不能主动销毁扩展。
+        return;
+      }
+      // 读取状态期间可能有新的测速开始，需延后空闲回收。
+      if (hasActiveDelayProbes()) {
+        VpnControlService.scheduleCoreRelease(context);
         return;
       }
       // 预热结束时才关闭控制通道，避免短时间内反复重建同一扩展的 LocalSocket。

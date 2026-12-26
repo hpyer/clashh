@@ -65,7 +65,8 @@ const stopLog: () => void = Native.stopLog;
 console.info('[NativeBridge] NAPI 导出数量: ' + Object.keys(Native).length.toString());
 
 const TAG = 'ClashVpnAbility';
-const DEFAULT_TEST_URL = 'http://www.gstatic.com/generate_204';
+// mihomo 提示 HTTP 测速地址易被劫持或导致重复 HEAD 失败，默认使用 HTTPS。
+const DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204';
 
 interface ChangeProxyRequest {
   'group-name': string;
@@ -1115,11 +1116,25 @@ class ClashVpnServiceImpl extends ClashVpnService {
   }
 
   private async testDelay(proxyName: string): Promise<string> {
-    return asyncTestDelay(JSON.stringify({
+    const raw = await asyncTestDelay(JSON.stringify({
       'proxy-name': proxyName,
       timeout: 3000,
       'test-url': DEFAULT_TEST_URL
     } as DelayRequest));
+    try {
+      const result = JSON.parse(raw) as Record<string, Object>;
+      const reported = result['failure'];
+      const categories: string[] = ['ok', 'timeout', 'dns', 'tls', 'dial', 'eof', 'other', 'cancelled', 'invalid', 'missing'];
+      const category = typeof reported === 'string' && categories.includes(reported) ? reported : 'legacy';
+      const elapsed = typeof result['elapsedMs'] === 'number' ? result['elapsedMs'] as number : -1;
+      const stage = result['phase'];
+      const phases: string[] = ['proxy-dial', 'http-connect', 'tls-handshake', 'http-write', 'http-response', 'http-response-started', 'complete'];
+      const phase = typeof stage === 'string' && phases.includes(stage) ? stage : 'unknown';
+      hilog.info(0xD001, 'ClashHDelayProbe', 'result=%{public}s elapsed=%{public}dms phase=%{public}s', category, elapsed, phase);
+    } catch (_) {
+      hilog.warn(0xD001, 'ClashHDelayProbe', 'malformed probe response');
+    }
+    return raw;
   }
 
   private async testDelayBatch(request: RpcRequest): Promise<string> {

@@ -64,3 +64,11 @@ export async function waitForPreviewReadLease(isCurrent: () => boolean,
   }
   return 0;
 }
+
+// 批量测速可能超出 20s 的离线预热保留窗口。与独占配置租约不同，
+// 测速使用计数不会阻塞连接或切配置，仅用于阻止空闲回收中途销毁预热内核。
+let delayProbeUsers: number = 0;
+
+export function beginDelayProbeUse(): void { delayProbeUsers++; }
+export function endDelayProbeUse(): void { delayProbeUsers = Math.max(0, delayProbeUsers - 1); }
+export function hasActiveDelayProbes(): boolean { return delayProbeUsers > 0; }

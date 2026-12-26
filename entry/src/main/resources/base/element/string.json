@@ -377,6 +377,10 @@
       "value": "超时"
     },
     {
+      "name": "home_delay_failed",
+      "value": "测试失败"
+    },
+    {
       "name": "home_delay_stale",
       "value": "·旧"
     },

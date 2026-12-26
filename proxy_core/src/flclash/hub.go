@@ -281,17 +281,17 @@ func handleChangeProxy(data string, fn func(string)) {
 func handleAsyncTestDelay(data string, fn func(string)) {
 	var params TestDelayParams
 	if err := json.Unmarshal([]byte(data), &params); err != nil {
-		fn(delayResult(-1))
+		fn(detailedProbeResult(-1, "invalid", 0))
 		return
 	}
 	proxy := lookupProxy(tunnel.Proxies(), tunnel.Providers(), params.ProxyName)
 	if proxy == nil {
-		fn(delayResult(-1))
+		fn(detailedProbeResult(-1, "missing", 0))
 		return
 	}
 	url := params.TestUrl
 	if url == "" {
-		url = "http://www.gstatic.com/generate_204"
+		url = "https://www.gstatic.com/generate_204"
 	}
 	// 参数边界：忽略非正值，最长 30s，避免不可达节点占住测速通道。
 	timeout := time.Duration(params.Timeout) * time.Millisecond
@@ -304,12 +304,10 @@ func handleAsyncTestDelay(data string, fn func(string)) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		delay, err := proxy.URLTest(ctx, url, nil)
-		if err != nil {
-			fn(delayResult(-1))
-			return
-		}
-		fn(delayResult(int(delay)))
+		start := time.Now()
+		trace := new(probeTrace)
+		delay, err := proxy.URLTest(trace.context(ctx), url, nil)
+		fn(detailedProbeResult(int(delay), probeFailure(err), time.Since(start), trace.phase()))
 	}()
 }
 
