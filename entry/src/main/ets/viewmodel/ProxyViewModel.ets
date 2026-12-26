@@ -12,6 +12,7 @@ import { ProfileRepository, ProfileStoreData } from '../service/ProfileRepositor
 import { ensureCoreProfile } from '../service/CoreSession';
 import { waitForPreviewReadLease, releaseProfileLease, beginDelayProbeUse, endDelayProbeUse } from '../service/ProfileOperationLease';
 import { saveRuntimeMode } from '../service/RuntimeSettings';
+import { standaloneGlobal } from './MainProxyPlan';
 import { notifyProxyModeChanged } from '../service/ProxyModeEvents';
 import {
   readProxySnapshotCache,
@@ -716,6 +717,13 @@ export class ProxyViewModel {
   private client: ClashClient;
   private repository: ProfileRepository | null = null;
   private profileUid: string = '';
+  private savedGlobal: string = '';
+
+  needsGlobalChoice(): boolean {
+    const selector = standaloneGlobal(this.groups, this.proxies);
+    return selector !== undefined && (!this.savedGlobal || !selector.all.includes(this.savedGlobal));
+  }
+
   matchTarget: string = '';
   get profileKey(): string { return this.profileUid; }
   private context: common.Context | null = null;
@@ -840,6 +848,8 @@ export class ProxyViewModel {
       }
       this.repository = repository;
       this.hasProfile = store.current.length > 0;
+      const current = store.profiles.find((profile) => profile.uid === store.current);
+      this.savedGlobal = current?.proxySelected?.['GLOBAL'] ?? '';
       if (store.current !== this.profileUid) {
         // 配置切换后旧配置的节点/测速结果全部失效，避免显示上一份配置的旧值。
         this.delays = {};
@@ -953,20 +963,31 @@ export class ProxyViewModel {
   /**
    * 切换节点。
    * 失败语义：内核/VpnAbility 明确失败时抛错，且不写本地 selection（页面仍显示旧节点）；
-   * 切换成功后的持久化与刷新是 best-effort，失败只记录告警，不能误报“切换失败”。
+   * 当前出口切换成功后的持久化与刷新失败只记录告警；预选 GLOBAL 则必须落盘才能供全局重载使用。
    */
   async selectProxy(groupName: string, proxyName: string): Promise<void> {
+    const uid = this.profileUid;
+    const repository = this.repository;
     const raw = await this.client.request(RpcMethod.ChangeProxy, [groupName, proxyName]);
     // 成功时内核返回空串（VpnAbility 转成 {"status":"ok"}）；其他结构按失败处理。
     parseChangeProxyResult(raw);
+    if (uid !== this.profileUid) return;
     // 先落地本地选择：后续刷新失败也不能退回旧节点。
     this.applySelectionLocally(groupName, proxyName);
     this.persistSnapshot();
     this.notify();
-    if (this.repository && this.profileUid.length > 0) {
+    if (repository && uid.length > 0) {
       try {
-        await this.repository.setProxySelection(this.profileUid, groupName, proxyName);
+        await repository.setProxySelection(uid, groupName, proxyName);
+        if (uid !== this.profileUid) return;
+        if (groupName === 'GLOBAL') this.savedGlobal = proxyName;
       } catch (error) {
+        if (uid !== this.profileUid) return;
+        // 下次切换全局模式会从已保存的 selection 读取 GLOBAL 出口，不能静默吞错。
+        if (groupName === 'GLOBAL' && this.mode !== 'global' && standaloneGlobal(this.groups, this.proxies)) {
+          this.savedGlobal = '';
+          throw new Error(I18n.t('global_choice_save_failed'));
+        }
         console.warn('[ProxyViewModel] 节点选择持久化失败（内核已切换）: ' + (error as Error).message);
       }
     }

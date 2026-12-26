@@ -69,6 +69,8 @@ export struct HomeProxySection {
   @State testingAll: boolean = false;
   @State mode: string = 'rule';
   @State private switching: boolean = false;
+  @State private preparingGlobal: boolean = false;
+  private pickingGlobal: boolean = false;
   private visibleGroups: ProxyGroup[] = [];
   /** 记录各节点最近一次自动探测时间，用于陈旧(stale)后自动刷新且避免短时间内重复触发。 */
   private lastAutoProbeAt: Map<string, number> = new Map();
@@ -136,6 +138,7 @@ export struct HomeProxySection {
     this.waitingForCore = this.vm.waitingForCore;
     this.hasProfile = this.vm.hasProfile;
     if (this.pinKey !== this.vm.profileKey) {
+      this.pickingGlobal = false;
       this.pinKey = this.vm.profileKey;
       this.pin = '';
       try {
@@ -149,13 +152,17 @@ export struct HomeProxySection {
     const hiddenCount = this.vm.groups.filter((g) => g.hidden === true && g.name !== 'GLOBAL').length;
     this.hiddenGroupCount = hiddenCount;
     this.testingAll = this.vm.testingAll;
+    if (this.vm.mode !== 'direct') this.pickingGlobal = false;
     const candidateGroups = this.showHiddenGroups
       ? this.vm.groups
       : this.vm.groups.filter((g) => g.hidden !== true || g.name === 'GLOBAL');
-    const plan = mainProxyPlan(candidateGroups, this.vm.proxies, this.vm.mode, '', this.vm.matchTarget);
-    // 规则模式严格按配置文件顺序展示代理组，不做置顶重排；全局模式沿用 GLOBAL 链路。
+    const plan = mainProxyPlan(candidateGroups, this.vm.proxies, this.vm.mode, '', this.vm.matchTarget,
+      this.pickingGlobal);
+    this.preparingGlobal = this.vm.mode !== 'global' && plan.groups[0]?.name === 'GLOBAL';
+    // 规则模式严格按配置文件顺序展示代理组，无规则分组时回退展示 GLOBAL 以便预选全局出口。
+    const ruleGroups = candidateGroups.filter((g) => g.name !== 'GLOBAL');
     const displayGroups = this.vm.mode === 'rule'
-      ? candidateGroups.filter((g) => g.name !== 'GLOBAL')
+      ? (ruleGroups.length > 0 ? ruleGroups : plan.groups)
       : plan.groups;
     this.visibleGroups = displayGroups;
     this.groupCount = displayGroups.length;
@@ -228,21 +235,27 @@ export struct HomeProxySection {
   }
 
   private async selectProxy(groupName: string, proxyName: string): Promise<void> {
+    if (this.switching) return;
     if (!this.vm.liveLoaded) {
       this.toast(this.getStr('app.string.home_proxy_loading'));
       return;
     }
+    const preparing = this.preparingGlobal && groupName === 'GLOBAL';
+    if (preparing) this.switching = true;
     try {
       const profile = this.vm.profileKey;
       const before = this.vm.groups.find((g) => g.name === groupName)?.now;
       await this.vm.selectProxy(groupName, proxyName);
       const after = this.vm.groups.find((g) => g.name === groupName)?.now;
-      if (this.active && profile === this.vm.profileKey && before !== after && after === proxyName) {
+      if (profile !== this.vm.profileKey) return;
+      if (!preparing && this.active && before !== after && after === proxyName) {
         this.onSelected();
       }
-      this.toast(I18n.t('proxy_selected', proxyName));
+      this.toast(I18n.t(preparing ? 'global_choice_saved' : 'proxy_selected', proxyName));
     } catch (error) {
       this.toast(I18n.t('proxy_switch_failed', (error as Error).message));
+    } finally {
+      if (preparing) this.switching = false;
     }
   }
 
@@ -251,6 +264,13 @@ export struct HomeProxySection {
     if (this.switching || mode === this.mode) return;
     if (!this.vm.liveLoaded) {
       this.toast(this.getStr('app.string.home_proxy_loading'));
+      return;
+    }
+    if (mode === 'global' && this.vm.needsGlobalChoice()) {
+      this.pickingGlobal = true;
+      if (!this.vm.expanded.has('GLOBAL')) this.vm.toggleGroup('GLOBAL');
+      else this.syncViewState();
+      this.toast(I18n.t('global_choice_hint'));
       return;
     }
     this.switching = true;
@@ -316,6 +336,9 @@ export struct HomeProxySection {
    * 全局模式下突出出口节点；直连模式下流量不经过代理。
    */
   modeHint(): Resource {
+    if (this.preparingGlobal) {
+      return $r('app.string.global_choice_hint');
+    }
     if (this.mode === 'global') {
       return $r('app.string.home_mode_hint_global');
     }

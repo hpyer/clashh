@@ -73,11 +73,22 @@ function chooseMain(groups: ProxyGroup[], proxies: Record<string, Proxy>, pinned
   return eligible.has(pinned) ? pinned : best;
 }
 
+// 仅含节点的订阅仍带有 mihomo 的 GLOBAL 选择组。不将其视为规则路由，也不展示纯策略组。
+export function standaloneGlobal(groups: ProxyGroup[], proxies: Record<string, Proxy>): ProxyGroup | undefined {
+  if (groups.length !== 1) return undefined;
+  const group = groups[0];
+  if (group.name !== 'GLOBAL' || group.type !== 'Selector' || !Array.isArray(group.all)) return undefined;
+  const policies: string[] = ['Direct', 'Reject', 'RejectDrop', 'Pass', 'PassRule', 'Compatible', 'Dns'];
+  return group.all.some((name: string): boolean => name !== 'GLOBAL' && !!proxies[name]?.type &&
+    !policies.includes(proxies[name].type)) ? group : undefined;
+}
+
 export function mainProxyPlan(groups: ProxyGroup[], proxies: Record<string, Proxy>, mode: string,
-  pinned: string, match: string): MainProxyPlan {
+  pinned: string, match: string, pickingGlobal: boolean = false): MainProxyPlan {
   const routes = new Map<string, GroupRoute>();
-  if (mode === 'direct') return { groups: [], routes, main: '' };
   const global = mode === 'global';
+  const selector = global ? undefined : standaloneGlobal(groups, proxies);
+  if (mode === 'direct' && !(pickingGlobal && selector)) return { groups: [], routes, main: '' };
   const available = groups.filter((g: ProxyGroup) => g.name !== 'GLOBAL');
   const eligible = new Set<string>();
   const main = global ? 'GLOBAL' : chooseMain(available, proxies, pinned, match, eligible);
@@ -87,6 +98,7 @@ export function mainProxyPlan(groups: ProxyGroup[], proxies: Record<string, Prox
     byName.set(g.name, g);
     if (g.name === main) ordered.push(g);
   }
+  if (selector) ordered.push(selector);
   if (!global) ordered.push(...available.filter((g: ProxyGroup) => g.name !== main));
   let followers = 0;
   // In global mode keep nested selectors on the active path accessible.
