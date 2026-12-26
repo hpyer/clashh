@@ -42,7 +42,7 @@ interface ChangeProxyResponse {
 
 /** 连接列表响应（mihomo /connections 结构） */
 interface ConnectionsPayload {
-  connections?: ConnectionInfo[];
+  connections?: ConnectionInfo[] | null;
   uploadTotal?: number;
   downloadTotal?: number;
 }
@@ -677,12 +677,14 @@ export function parseConnections(raw: string): ConnectionSnapshot {
     throw new Error(I18n.t('connections_not_object'));
   }
   const response = parsed as ConnectionsPayload;
-  if (!Array.isArray(response.connections)) {
+  // 空闲态 mihomo 的切片为 nil，仅显式 null 视为 0 条连接；缺失或非法字段仍按错误处理以保留旧快照。
+  const connections: ConnectionInfo[] | undefined = response.connections === null ? [] : response.connections;
+  if (!Array.isArray(connections)) {
     throw new Error(I18n.t('connections_missing_list'));
   }
   const uploadTotal = typeof response.uploadTotal === 'number' ? response.uploadTotal : 0;
   const downloadTotal = typeof response.downloadTotal === 'number' ? response.downloadTotal : 0;
-  return { connections: response.connections, uploadTotal, downloadTotal };
+  return { connections, uploadTotal, downloadTotal };
 }
 
 
