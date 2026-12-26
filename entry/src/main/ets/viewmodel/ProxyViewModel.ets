@@ -424,7 +424,7 @@ export class DelayTestBook {
       this.pendingToken[key] = 0;
     }
     const applied = this.tokenOf(this.appliedToken[key]);
-    if (applied > token) {
+    if (applied >= token) {
       return false;
     }
     this.appliedToken[key] = token;

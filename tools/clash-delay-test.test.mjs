@@ -27,6 +27,8 @@ function loadProxyViewModel(clientInstance) {
     ensureCoreProfile: async () => clientInstance,
     waitForPreviewReadLease: async () => 1,
     releaseProfileLease: () => {},
+    beginDelayProbeUse: () => {},
+    endDelayProbeUse: () => {},
     saveRuntimeMode: async () => {},
     notifyProxyModeChanged: () => {},
     readProxySnapshotCache: async () => null,
@@ -101,11 +103,14 @@ test('batch delay test uses bounded sliding-window concurrency and updates UI in
   assert.equal(vm.delayDisplay('Node-0', Date.now()).state, 'testing');
   assert.equal(startedOrder.includes(`Node-${DELAY_TEST_CONCURRENCY}`), true, 'fast node frees worker slot immediately');
 
-  // 单节点 RPC 失败只影响该节点，不把同组其他节点覆写成超时
+  // 单节点 RPC 失败只影响该节点（标记为探测失败 error），不把同组其他节点覆写成超时
   inFlight.get('Node-2').reject(new Error('rpc timeout'));
+  // 内核返回 timeout 故障时标记为 timeout
+  inFlight.get('Node-3').resolve(JSON.stringify({ delay: 0, failure: 'timeout' }));
   await Promise.resolve();
   await Promise.resolve();
-  assert.equal(vm.delayDisplay('Node-2', Date.now()).state, 'timeout');
+  assert.equal(vm.delayDisplay('Node-2', Date.now()).state, 'error');
+  assert.equal(vm.delayDisplay('Node-3', Date.now()).state, 'timeout');
   assert.equal(vm.delayDisplay('Node-1', Date.now()).state, 'fresh');
   assert.equal(vm.delayDisplay('Node-1', Date.now()).value, 88);
 
@@ -122,7 +127,8 @@ test('batch delay test uses bounded sliding-window concurrency and updates UI in
   assert.equal(maxConcurrency, DELAY_TEST_CONCURRENCY);
   assert.equal(queryGroupCalls, 1, 'only refreshes QueryProxyGroup once after batch completes');
   assert.equal(vm.delayDisplay('Node-1', Date.now()).value, 88);
-  assert.equal(vm.delayDisplay('Node-2', Date.now()).state, 'timeout');
+  assert.equal(vm.delayDisplay('Node-2', Date.now()).state, 'error');
+  assert.equal(vm.delayDisplay('Node-3', Date.now()).state, 'timeout');
   assert.equal(vm.delayDisplay('Node-9', Date.now()).value, 120);
   assert.equal(vm.delayDisplay('DIRECT', Date.now()).state, 'unknown');
   assert.equal(vm.delayDisplay('REJECT', Date.now()).state, 'unknown');
