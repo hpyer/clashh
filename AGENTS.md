@@ -177,14 +177,16 @@ go version -m "$SO"                                  # 核对 clashh/core、linu
 nm -D --defined-only "$SO" | grep InitializeModule   # JS NAPI 方法由入口动态注册，不体现为 ELF 符号
 ```
 
-### 版本一致性与 GPL-3.0 源码打包
+### 版本一致性与发布规范
+
+- **发布命名约定**：应用 `AppScope/app.json5` 中的 `versionName` 与多语言文案不加后缀（例如 `0.3.0`），Git 发布标签统一添加 `-hpyer` 后缀（例如 `v0.3.0-hpyer`），对应更新说明文件为 `docs/release-notes/v<versionName>-hpyer.md`。仅做源码里程碑发布，不发布应用商店版本或预编译安装包。
 
 ```bash
 # 查看 AppScope 版本与最近标签的信息性对比
 bash scripts/check-release-consistency.sh
 
 # 严格标签校验（用于 .github/workflows/release-tag-check.yml）
-bash scripts/check-release-consistency.sh --tag v0.2.0 --require-worktree-match
+bash scripts/check-release-consistency.sh --tag v0.3.0-hpyer --require-worktree-match
 
 # 分发基于公开源码构建的 HAP 时，打包对应 mihomo 与封装源码以满足 GPL-3.0 要求
 ./scripts/package-kernel-source.sh <版本号>

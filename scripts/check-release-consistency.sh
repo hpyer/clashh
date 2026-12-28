@@ -5,10 +5,10 @@
 #   ./scripts/check-release-consistency.sh
 #       信息性输出：当前 HEAD 的 versionName/versionCode、最近标签及标签提交版本。
 #       历史标签与 main 构建号不一致时只提示，不失败。
-#   ./scripts/check-release-consistency.sh --tag v0.2.0
-#       校验标签存在、标签名 = v<versionName>、标签提交内 AppScope 版本、
-#       标签提交内 release notes 文档。
-#   ./scripts/check-release-consistency.sh --tag v0.2.0 --require-worktree-match
+#   ./scripts/check-release-consistency.sh --tag v0.3.0-hpyer
+#       校验标签存在、标签名 = v<versionName>-hpyer（兼容历史 v<versionName>）、
+#       标签提交内 AppScope 版本、标签提交内 release notes 文档。
+#   ./scripts/check-release-consistency.sh --tag v0.3.0-hpyer --require-worktree-match
 #       额外要求当前检出提交就是标签提交，且工作树版本与标签提交一致（CI 用）。
 # 退出码：0 通过；1 不一致；2 环境/参数错误。
 
@@ -125,9 +125,14 @@ printf '  标签类型=%s\n' "$TAG_TYPE"
 printf '  指向提交=%s\n' "$TAG_COMMIT"
 printf '  versionName=%s versionCode=%s\n' "$TAG_NAME" "$TAG_CODE"
 
+EXPECTED_TAG="v$TAG_NAME"
+if [[ "$TAG" == *-hpyer ]]; then
+  EXPECTED_TAG="v$TAG_NAME-hpyer"
+fi
+
 check "标签内 versionName 非空" "$([[ -n "$TAG_NAME" ]] && echo yes || echo no)" "yes"
 check "标签内 versionCode 非空" "$([[ -n "$TAG_CODE" ]] && echo yes || echo no)" "yes"
-check "标签名与标签内 versionName 对应" "$TAG" "v$TAG_NAME"
+check "标签名与标签内 versionName 对应" "$TAG" "$EXPECTED_TAG"
 check "标签提交内 release notes 存在" "$(git cat-file -e "$TAG_COMMIT:docs/release-notes/$TAG.md" 2>/dev/null && echo yes || echo no)" "yes"
 
 if [[ $REQUIRE_MATCH -eq 1 ]]; then

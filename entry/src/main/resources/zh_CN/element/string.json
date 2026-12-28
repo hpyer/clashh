@@ -890,7 +890,7 @@
     },
     {
       "name": "diag_report_app_version",
-      "value": "应用版本：v0.2.0"
+      "value": "应用版本：v0.3.0"
     },
     {
       "name": "diag_report_check",
@@ -1502,7 +1502,7 @@
     },
     {
       "name": "settings_about_message",
-      "value": "ClashH v0.2.0\n基于 mihomo 内核\n仅供学习研究"
+      "value": "ClashH v0.3.0\n基于 mihomo 内核\n仅供学习研究"
     },
     {
       "name": "settings_about_title",

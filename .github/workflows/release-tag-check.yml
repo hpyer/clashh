@@ -1,6 +1,6 @@
 name: release-tag-check
 
-# 仅在推送 v* 标签时校验标签与源码版本一致。
+# 仅在推送 v* 标签（本分支规范为 v<versionName>-hpyer，同时兼容历史 v<versionName>）时校验标签与源码版本一致。
 # 不构建、不签名、不需要任何 secret；历史标签不移动、不重打。
 
 on:

@@ -914,7 +914,7 @@
     },
     {
       "name": "diag_report_app_version",
-      "value": "App version: v0.2.0"
+      "value": "App version: v0.3.0"
     },
     {
       "name": "diag_report_check",
@@ -1526,7 +1526,7 @@
     },
     {
       "name": "settings_about_message",
-      "value": "ClashH v0.2.0\nPowered by the mihomo core\nFor study and research only"
+      "value": "ClashH v0.3.0\nPowered by the mihomo core\nFor study and research only"
     },
     {
       "name": "settings_about_title",
