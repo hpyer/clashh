@@ -8,7 +8,7 @@
 // 本页不做占位开关，只在页脚说明状态入口。
 
 import { immersiveRootTitle, observeDestinationVisibility, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
-import { ConnectionsPage } from './ConnectionsPage';
+import { DiagnosticsPage } from './DiagnosticsPage';
 import { LogsPage } from './LogsPage';
 import { RequestsPage } from './RequestsPage';
 import { ResourcesPage } from './ResourcesPage';
@@ -18,8 +18,8 @@ import { BackupPage } from './BackupPage';
 import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
 import { isWidePhoneBreakpoint } from '../common/breakpoint/BreakPointSystem2D';
 
-// 工具子页路由名：冻结，保证后退栈与深链接兼容。
-type ToolRoute = 'connections' | 'logs' | 'requests' | 'resources' | 'settings' | 'about' | 'backup';
+// 工具子页路由名。
+type ToolRoute = 'diagnostics' | 'logs' | 'requests' | 'resources' | 'settings' | 'about' | 'backup';
 
 // 入口项
 interface MoreItem {
@@ -50,7 +50,7 @@ export struct MorePage {
       key: 'diagnostics',
       title: $r('app.string.tools_group_diagnostics'),
       items: [
-        { icon: $r('sys.symbol.connection'), title: $r('app.string.connections_title'), desc: $r('app.string.tools_connections_desc'), route: 'connections' },
+        { icon: $r('sys.symbol.doc_text_badge_magnifyingglass'), title: $r('app.string.diag_section_title'), desc: $r('app.string.tools_diagnostics_desc'), route: 'diagnostics' },
         { icon: $r('sys.symbol.paperplane_fill'), title: $r('app.string.requests_title'), desc: $r('app.string.tools_requests_desc'), route: 'requests' },
         { icon: $r('sys.symbol.doc_text'), title: $r('app.string.logs_title'), desc: $r('app.string.tools_logs_desc'), route: 'logs' },
         { icon: $r('sys.symbol.archivebox_fill'), title: $r('app.string.resources_title'), desc: $r('app.string.tools_resources_desc'), route: 'resources' },
@@ -119,11 +119,6 @@ export struct MorePage {
             .width('100%')
             .alignItems(HorizontalAlign.Start)
           }, (group: MoreGroup) => group.key)
-          Text($r('app.string.tools_footer'))
-            .fontSize(11)
-            .fontColor($r('sys.color.font_tertiary'))
-            .width('100%')
-            .padding({ left: 6, right: 6, top: 2 })
         }
         .padding({ left: isWidePhoneBreakpoint(this.widthBp) ? 16 : 12,
           right: isWidePhoneBreakpoint(this.widthBp) ? 16 : 12, top: ROOT_TITLE_HEIGHT + this.scrollInsets.top + 8,
@@ -147,8 +142,8 @@ export struct MorePage {
 
   @Builder
   private ToolDestination(name: string) {
-    if (name === 'connections') {
-      ConnectionsPage()
+    if (name === 'diagnostics') {
+      DiagnosticsPage()
     } else if (name === 'logs') {
       LogsPage()
     } else if (name === 'requests') {
@@ -156,7 +151,7 @@ export struct MorePage {
     } else if (name === 'resources') {
       ResourcesPage()
     } else if (name === 'settings') {
-      SettingsPage({ onOpenAbout: () => { this.pathStack.pushPathByName('about', null); } })
+      SettingsPage()
     } else if (name === 'backup') {
       BackupPage()
     } else if (name === 'about') {

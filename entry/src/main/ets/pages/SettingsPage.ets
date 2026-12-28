@@ -11,7 +11,7 @@ import { i18n } from '@kit.LocalizationKit';
 import { promptAction, window, uiMaterial } from '@kit.ArkUI';
 import { ClashClient, ClashClientState, I18n, RpcMethod } from 'proxy_core';
 
-type SettingAction = 'language' | 'theme' | 'dns' | 'port' | 'domestic' | 'about';
+type SettingAction = 'language' | 'theme' | 'dns' | 'port' | 'domestic';
 
 interface SettingsEditorArgs {
   title: string;
@@ -83,7 +83,6 @@ const SETTINGS_COPY_KEYS: string[] = [
   'settings_group_general',
   'settings_group_appearance',
   'settings_group_advanced',
-  'settings_group_about',
   'settings_item_language',
   'settings_item_theme',
   'ip_auto',
@@ -91,7 +90,6 @@ const SETTINGS_COPY_KEYS: string[] = [
   'settings_item_dns',
   'settings_item_port',
   'settings_item_domestic',
-  'about_title',
   'settings_language_zh',
   'settings_follow_system',
   'settings_theme_light',
@@ -122,7 +120,6 @@ const SETTINGS_COPY_KEYS: string[] = [
 @Component
 export struct SettingsPage {
   private destinationTitle: NavigationTitleOptions = immersiveRootTitle();
-  onOpenAbout: () => void = () => {};
   @State language: string = 'auto';
   @State private pageCopy: Record<string, string> = {};
   @StorageLink('ClashH.localeEpoch') @Watch('onPageLocaleChanged') private localeEpoch: number = 0;
@@ -223,7 +220,6 @@ export struct SettingsPage {
       case 'dns': this.openDnsEditor(); break;
       case 'port': this.openPortEditor(); break;
       case 'domestic': this.toggleDomesticDirect(); break;
-      case 'about': this.onOpenAbout(); break;
     }
   }
 
@@ -518,8 +514,6 @@ export struct SettingsPage {
         if (!this.domesticDirect) return this.pageText('settings_off');
         return this.runtimeMode === 'global' || this.runtimeMode === 'direct' ?
           this.pageText('settings_domestic_current_invalid') : this.pageText('settings_domestic_rule_valid');
-      case 'about':
-        return '';
     }
   }
 
@@ -558,14 +552,6 @@ export struct SettingsPage {
               }.width('100%').backgroundColor($r('sys.color.comp_background_primary')).borderRadius(12).clip(true)
               Text(this.pageText('experience_settings_hint')).fontSize(12)
                 .width('100%').padding({ left: 4, right: 4 }).fontColor($r('sys.color.font_secondary'))
-            }.width('100%').alignItems(HorizontalAlign.Start)
-          }
-          ListItem() {
-            Column({ space: 6 }) {
-              this.GroupTitle('settings_group_about')
-              Column({ space: 0 }) {
-                this.SettingRow($r('sys.symbol.info_circle_fill'), 'about_title', 'about')
-              }.width('100%').backgroundColor($r('sys.color.comp_background_primary')).borderRadius(12).clip(true)
             }.width('100%').alignItems(HorizontalAlign.Start)
           }
         }

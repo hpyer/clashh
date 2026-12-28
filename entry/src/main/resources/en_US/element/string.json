@@ -1809,12 +1809,48 @@
       "value": "Home"
     },
     {
+      "name": "tab_connections",
+      "value": "Connections"
+    },
+    {
       "name": "tab_switch_desc",
       "value": "Switch to %s tab"
     },
     {
+      "name": "connections_summary_active",
+      "value": "Active"
+    },
+    {
+      "name": "connections_detail_title",
+      "value": "Connection details"
+    },
+    {
+      "name": "connections_detail_chain",
+      "value": "Chain"
+    },
+    {
+      "name": "connections_detail_dest",
+      "value": "Destination"
+    },
+    {
+      "name": "connections_detail_source",
+      "value": "Source"
+    },
+    {
+      "name": "connections_detail_start",
+      "value": "Started"
+    },
+    {
+      "name": "connections_detail_traffic",
+      "value": "Traffic"
+    },
+    {
       "name": "tools_about_desc",
       "value": "Version and details"
+    },
+    {
+      "name": "tools_diagnostics_desc",
+      "value": "VPN interface · Core status · Sanitized report"
     },
     {
       "name": "tools_connections_desc",

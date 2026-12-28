@@ -1809,12 +1809,48 @@
       "value": "首页"
     },
     {
+      "name": "tab_connections",
+      "value": "连接"
+    },
+    {
       "name": "tab_switch_desc",
       "value": "切换到%s页面"
     },
     {
+      "name": "connections_summary_active",
+      "value": "活跃连接"
+    },
+    {
+      "name": "connections_detail_title",
+      "value": "连接详情"
+    },
+    {
+      "name": "connections_detail_chain",
+      "value": "代理链路"
+    },
+    {
+      "name": "connections_detail_dest",
+      "value": "目标地址"
+    },
+    {
+      "name": "connections_detail_source",
+      "value": "来源地址"
+    },
+    {
+      "name": "connections_detail_start",
+      "value": "建立时间"
+    },
+    {
+      "name": "connections_detail_traffic",
+      "value": "连接流量"
+    },
+    {
       "name": "tools_about_desc",
       "value": "版本与说明"
+    },
+    {
+      "name": "tools_diagnostics_desc",
+      "value": "VPN 网卡 · 内核状态 · 脱敏诊断报告"
     },
     {
       "name": "tools_connections_desc",

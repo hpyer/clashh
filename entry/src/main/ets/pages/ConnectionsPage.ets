@@ -1,71 +1,56 @@
 import { showClashToast } from '../common/ClashPopup';
-// ConnectionsPage：连接管理 + 网络诊断。
-//
-// 工具页内“连接详情与网络诊断优先”：本页顶部是用户触发的基础检查与脱敏诊断
-// 输出，下方是实时连接列表与单条详情。
-// DNS / 端口 / 国内直连只在设置页（SettingsPage）维护，本页不再重复；
-// 流量总览归首页，本页只保留连接维度的聚合统计（不重复流量页）。
+// ConnectionsPage：独立底部导航栏“连接”页。
+// 只展示实时连接情况与单条详情（网络诊断已拆分至工具页 DiagnosticsPage）。
 //
 // 数据口径与错误处理：
-// - 连接列表/计数只来自内核 /connections（本地控制通道），不能拿系统 VPN 网卡状态
-//   推导成“连接数”；两者口径不同，页内通过诊断检查分别展示；
+// - 连接列表/计数只来自内核 /connections（本地控制通道）；
 // - 刷新失败/短错/内核未连接时必须保留上次列表与计数并标记 stale，绝不清空；
 // - 关闭单条/全部是用户显式操作，成功后才收缩本地列表；失败只提示错误，不动列表。
 
-import { immersiveDestinationTitle } from '../common/ImmersiveDestinationTitle';
+import { immersiveRootTitle, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
+import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
+import { isWidePhoneBreakpoint } from '../common/breakpoint/BreakPointSystem2D';
 import { ClashClient, ClashClientState, ConnectionInfo, I18n, RpcMethod } from 'proxy_core';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
-import { pasteboard } from '@kit.BasicServicesKit';
-import { common } from '@kit.AbilityKit';
-import bundleManager from '@ohos.bundle.bundleManager';
-import { systemShare } from '@kit.ShareKit';
-import { uniformTypeDescriptor } from '@kit.ArkData';
-import { diagnosticSnapshot } from '../service/DiagnosticSnapshot';
-import { isOwnVpnActive } from '../service/VpnNetworkStatus';
 import { maskHost } from '../service/DiagSanitize';
 import { ConnectionListStore } from '../viewmodel/ProxyViewModel';
 
-interface TunnelStateResponse {
-  running: boolean;
-  profileId?: string;
-}
-
-interface VersionPayload {
-  version?: string;
-}
-
-interface DiagCheck {
-  label: string;
-  ok: boolean | null;
-  detail: string;
-}
-
 @Component
 export struct ConnectionsPage {
-  private destinationTitle: NavigationTitleOptions = immersiveDestinationTitle();
+  private readonly rootTitle: NavigationTitleOptions = immersiveRootTitle();
   private readonly refreshIcon: SymbolGlyphModifier = new SymbolGlyphModifier($r('sys.symbol.arrow_clockwise'));
   private client: ClashClient = ClashClient.getInstance();
   private store: ConnectionListStore = new ConnectionListStore();
+  @StorageLink('currentWidthBreakpoint') widthBp: number = 1;
+  @Prop @Watch('onActiveChanged') active: boolean = false;
+  @Prop dockClearance: number = 0;
+  @State private scrollInsets: ScrollInsets = { top: 0, bottom: 0 };
+  private readonly edgeToEdge = new EdgeToEdgeScroll((insets: ScrollInsets): void => { this.scrollInsets = insets; });
+
   @State items: ConnectionInfo[] = [];
-  @State expandedId: string = '';
+  @State selectedItem: ConnectionInfo | null = null;
+  @State detailSheetOpen: boolean = false;
   @State lastError: string = '';
   @State errorAt: string = '';
-  @State checks: DiagCheck[] = [];
-  @State checking: boolean = false;
-  @State checksAt: string = '';
   @State stale: boolean = false;
   @State loaded: boolean = false;
   @State kernelConnected: boolean = false;
   @State lastSuccessAt: number = 0;
+  @State totalUp: number = 0;
+  @State totalDown: number = 0;
   @StorageLink('ClashH.appForeground') @Watch('syncVisibility') appForeground: boolean = true;
   private pageShown: boolean = false;
-  @State reportPreview: string = '';
-  @State reportBuilding: boolean = false;
   private timer: number = -1;
   /** 刷新失败后的退避截止时间：避免每秒都打 RPC，同时保持自动重试。 */
   private nextRetryAt: number = 0;
 
-  aboutToAppear(): void {}
+  aboutToAppear(): void {
+    this.setPageShown(this.active);
+  }
+
+  onActiveChanged(): void {
+    this.setPageShown(this.active);
+  }
 
   private setPageShown(shown: boolean): void {
     this.pageShown = shown;
@@ -86,7 +71,8 @@ export struct ConnectionsPage {
 
   aboutToDisappear(): void {
     this.setPageShown(false);
-    this.reportPreview = '';
+    this.detailSheetOpen = false;
+    this.selectedItem = null;
   }
 
   private syncFromStore(): void {
@@ -94,6 +80,21 @@ export struct ConnectionsPage {
     this.stale = this.store.state.stale;
     this.loaded = this.store.state.loaded;
     this.lastSuccessAt = this.store.state.lastSuccessAt;
+    let up = 0;
+    let down = 0;
+    for (let i = 0; i < this.items.length; i++) {
+      up += this.items[i].upload;
+      down += this.items[i].download;
+    }
+    this.totalUp = up;
+    this.totalDown = down;
+    // 如果详情弹窗正打开，实时同步该连接的最新流量计数。
+    if (this.detailSheetOpen && this.selectedItem !== null) {
+      const latest = this.items.find((c: ConnectionInfo) => c.id === this.selectedItem?.id);
+      if (latest !== undefined) {
+        this.selectedItem = latest;
+      }
+    }
   }
 
   private refreshManually(): void {
@@ -141,7 +142,8 @@ export struct ConnectionsPage {
       await this.client.request(RpcMethod.ClearConnections);
       // 用户显式关闭全部成功：先收缩本地列表与计数，再刷新对齐内核。
       this.store.markCleared(Date.now());
-      this.expandedId = '';
+      this.detailSheetOpen = false;
+      this.selectedItem = null;
       this.lastError = '';
       this.errorAt = '';
       this.nextRetryAt = 0;
@@ -164,8 +166,9 @@ export struct ConnectionsPage {
       await this.client.request(RpcMethod.CloseConnection, [id]);
       // 关闭成功才移除该条；后续刷新失败也保留“已关闭”的本地事实。
       this.store.removeOne(id);
-      if (this.expandedId === id) {
-        this.expandedId = '';
+      if (this.selectedItem?.id === id) {
+        this.detailSheetOpen = false;
+        this.selectedItem = null;
       }
       this.syncFromStore();
       this.toast(I18n.t('connections_closed_one'));
@@ -177,114 +180,9 @@ export struct ConnectionsPage {
     }
   }
 
-  // 用户触发的基础检查：每一步都是真实查询，结果即时展示。
-  // 只读优先：不修改任何内核/VPN 状态。
-  async runChecks(): Promise<void> {
-    if (this.checking) {
-      return;
-    }
-    this.checking = true;
-    const results: DiagCheck[] = [];
-    try {
-      const active = await isOwnVpnActive();
-      results.push(active === true
-        ? { label: I18n.t('diag_check_vpn_interface'), ok: true, detail: I18n.t('diag_vpn_registered') }
-        : active === false
-          ? { label: I18n.t('diag_check_vpn_interface'), ok: false, detail: I18n.t('diag_vpn_unregistered') }
-          : { label: I18n.t('diag_check_vpn_interface'), ok: null, detail: I18n.t('diag_vpn_query_failed') });
-    } catch (error) {
-      results.push({
-        label: I18n.t('diag_check_vpn_interface'), ok: null,
-        detail: I18n.t('diag_query_error', (error as Error).message)
-      });
-    }
-    const linked = this.client.getState() === ClashClientState.Connected;
-    results.push(linked
-      ? { label: I18n.t('diag_check_core'), ok: true, detail: I18n.t('diag_core_connected') }
-      : { label: I18n.t('diag_check_core'), ok: false, detail: I18n.t('core_not_connected') });
-    if (linked) {
-      try {
-        const raw = await this.client.request(RpcMethod.QueryTunnelState, [], 5000);
-        const state = JSON.parse(raw) as TunnelStateResponse;
-        // 只展示 running 布尔态：profileId 是内部标识，节点名/目的地一律不进诊断。
-        results.push(state.running
-          ? { label: I18n.t('diag_check_tunnel'), ok: true, detail: I18n.t('diag_tunnel_running') }
-          : { label: I18n.t('diag_check_tunnel'), ok: false, detail: I18n.t('diag_tunnel_stopped') });
-      } catch (error) {
-        results.push({
-          label: I18n.t('diag_check_tunnel'), ok: null,
-          detail: I18n.t('diag_query_failed', (error as Error).message)
-        });
-      }
-    } else {
-      results.push({ label: I18n.t('diag_check_tunnel'), ok: null, detail: I18n.t('diag_tunnel_unavailable') });
-    }
-    let up = 0;
-    let down = 0;
-    this.items.forEach((item: ConnectionInfo) => {
-      up += item.upload;
-      down += item.download;
-    });
-    results.push({
-      label: I18n.t('diag_check_connections'),
-      ok: null,
-      detail: I18n.t('diag_connections_summary', this.items.length, this.formatBytes(up), this.formatBytes(down))
-    });
-    if (this.stale) {
-      results.push({ label: I18n.t('diag_check_connection_list'), ok: null, detail: I18n.t('diag_stale_previous') });
-    }
-    this.checks = results;
-    this.checksAt = this.clockTime();
-    this.checking = false;
-  }
-
-  // 先生成固定字段预览；复制/分享只能使用当前预览，绝不导出原始错误或日志。
-  async previewReport(): Promise<void> {
-    if (this.reportBuilding) return;
-    this.reportBuilding = true;
-    this.reportPreview = '';
-    try {
-      let appVersion = '';
-      try {
-        const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-        appVersion = info.versionName + ' (' + String(info.versionCode) + ')';
-      } catch (_) {}
-      const active = await isOwnVpnActive().catch((): boolean | null => null);
-      let up = 0;
-      let down = 0;
-      this.items.forEach((item: ConnectionInfo) => { up += item.upload; down += item.download; });
-      const snapshot = diagnosticSnapshot({ appVersion, vpnActive: active,
-        coreConnected: this.client.getState() === ClashClientState.Connected,
-        connectionCount: this.items.length, uploadBytes: up, downloadBytes: down, stale: this.stale });
-      if (this.pageShown && this.appForeground) this.reportPreview = snapshot;
-    } finally {
-      this.reportBuilding = false;
-    }
-  }
-
-  async copyReport(): Promise<void> {
-    if (!this.reportPreview) return;
-    try {
-      await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, this.reportPreview));
-      this.toast($r('app.string.diag_copy_ok'));
-    } catch (_) {
-      this.toast(I18n.t('experience_export_failed'));
-    }
-  }
-
-  async shareReport(): Promise<void> {
-    if (!this.reportPreview) return;
-    try {
-      const data = new systemShare.SharedData({ utd: uniformTypeDescriptor.UniformDataType.PLAIN_TEXT,
-        title: I18n.t('diag_report_title'), content: this.reportPreview });
-      const controller = new systemShare.ShareController(data);
-      await controller.show(this.getUIContext().getHostContext() as common.UIAbilityContext, {
-        anchor: 'diagnosticShare', previewMode: systemShare.SharePreviewMode.DETAIL,
-        selectionMode: systemShare.SelectionMode.SINGLE
-      });
-    } catch (_) {
-      this.toast(I18n.t('experience_export_failed'));
-    }
+  private openDetail(item: ConnectionInfo): void {
+    this.selectedItem = item;
+    this.detailSheetOpen = true;
   }
 
   private clockTime(): string {
@@ -324,6 +222,23 @@ export struct ConnectionsPage {
     return item.metadata.host || item.metadata.sniffHost || item.metadata.destinationIP || '--';
   }
 
+  destinationAddress(item: ConnectionInfo): string {
+    const ip = item.metadata.destinationIP || '--';
+    const port = item.metadata.destinationPort || '';
+    return port.length > 0 ? ip + ':' + port : ip;
+  }
+
+  sourceAddress(item: ConnectionInfo): string {
+    const ip = item.metadata.sourceIP || '--';
+    const port = item.metadata.sourcePort || '';
+    return port.length > 0 ? ip + ':' + port : ip;
+  }
+
+  chainSummary(item: ConnectionInfo): string {
+    if (!item.chains || item.chains.length === 0) return '--';
+    return item.chains.slice().reverse().join(' → ');
+  }
+
   rulePayload(item: ConnectionInfo): string {
     if (!item.rulePayload) {
       return '--';
@@ -339,197 +254,338 @@ export struct ConnectionsPage {
   formatBytes(b: number): string {
     if (b < 1024) return b + ' B';
     if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
-    return (b / 1024 / 1024).toFixed(1) + ' MB';
-  }
-
-  checkColor(ok: boolean | null): ResourceColor {
-    if (ok === true) return $r('app.color.success');
-    if (ok === false) return $r('app.color.error');
-    return $r('sys.color.font_tertiary');
+    if (b < 1024 * 1024 * 1024) return (b / 1024 / 1024).toFixed(1) + ' MB';
+    return (b / 1024 / 1024 / 1024).toFixed(2) + ' GB';
   }
 
   build() {
-    NavDestination() {
-      Column() {
-        // 诊断卡片与错误横幅包在 ListItem 里，保证长连接列表仍走 List 懒加载。
-        List({ space: 8 }) {
-          ListItem() {
-            this.DiagCard()
-          }
-          if (this.lastError.length > 0) {
-            ListItem() {
-              this.ErrorCard()
-            }
-          }
-          if (this.stale && this.items.length > 0) {
-            ListItem() {
-              Row() {
-                Text(I18n.t('connections_stale_banner', this.lastSuccessText()))
-                  .fontSize(11).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-              }.width('100%')
-            }
-          }
-          if (this.items.length > 0) {
-            ListItem() {
-              Row() {
-                Text(this.stale ? I18n.t('connections_active_header_stale', this.items.length) : I18n.t('connections_active_header', this.items.length))
-                  .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-                Button($r('app.string.connections_close_all'), { type: ButtonType.Normal })
-                  .buttonStyle(ButtonStyleMode.TEXTUAL).height(40)
-                  .onClick(() => { this.closeAll(); })
-              }.width('100%')
-            }
-          }
-          if (this.items.length === 0) {
-            ListItem() {
-              Column({ space: 6 }) {
-                Text(this.emptyTitle()).fontSize(14).fontColor($r('sys.color.font_tertiary'))
-                if (this.lastSuccessAt > 0 && !this.loaded) {
-                  Text(this.lastSuccessText()).fontSize(11).fontColor($r('sys.color.font_tertiary'))
-                }
-              }.width('100%').padding({ top: 24, bottom: 24 })
-            }
-          } else {
-            ForEach(this.items, (item: ConnectionInfo) => {
-              ListItem() {
-                this.ConnectionRow(item)
-              }
-            }, (item: ConnectionInfo) => item.id)
-          }
-        }
-        .padding({ left: 12, right: 12, top: 12, bottom: 24 })
-        .width('100%')
-        .constraintSize({ maxWidth: 960 })
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-      }.width('100%').height('100%').alignItems(HorizontalAlign.Center)
+    Navigation() {
+      this.ConnectionsRoot()
     }
-    .onShown(() => this.setPageShown(true))
-    .onHidden(() => this.setPageShown(false))
-    .title($r('app.string.connections_title'), this.destinationTitle)
+    .mode(NavigationMode.Stack)
+    .title($r('app.string.tab_connections'), this.rootTitle)
+    .titleMode(NavigationTitleMode.Mini)
     .menus([{
       value: $r('app.string.common_refresh'),
       symbolIcon: this.refreshIcon,
       isEnabled: this.kernelConnected,
       action: () => { this.refreshManually(); }
     }])
-    .hideBackButton(false)
-    .width('100%').height('100%').backgroundColor($r('sys.color.background_secondary'))
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .width('100%').height('100%')
+    .backgroundColor($r('sys.color.background_secondary'))
+    .bindSheet($$this.detailSheetOpen, this.ConnectionDetailSheet(), {
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      dragBar: true,
+      showClose: true,
+      backgroundColor: $r('sys.color.background_secondary'),
+      onDisappear: () => {
+        this.detailSheetOpen = false;
+        this.selectedItem = null;
+      }
+    })
   }
 
   @Builder
-  private DiagCard() {
-    Column({ space: 8 }) {
-      Row() {
-        Text($r('app.string.diag_section_title'))
-          .fontSize(13).fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        if (this.checksAt.length > 0) {
-          Text(this.checksAt).fontSize(11).fontColor($r('sys.color.font_tertiary'))
+  private ConnectionsRoot() {
+    Stack({ alignContent: Alignment.Top }) {
+      List({ space: 8 }) {
+        ListItem() {
+          this.SummaryCard()
         }
-      }.width('100%')
-      ForEach(this.checks, (check: DiagCheck) => {
-        Row({ space: 8 }) {
-          Text('●').fontSize(11).fontColor(this.checkColor(check.ok))
-          Text(check.label).fontSize(12).fontColor($r('sys.color.font_secondary')).width(96)
-          Text(check.detail).fontSize(12).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        }.width('100%')
-      }, (check: DiagCheck) => check.label)
-      if (this.checks.length === 0) {
-        Text($r('app.string.diag_hint'))
-          .fontSize(11).fontColor($r('sys.color.font_tertiary')).width('100%')
+        if (this.lastError.length > 0) {
+          ListItem() {
+            this.ErrorCard()
+          }
+        }
+        if (this.stale && this.items.length > 0) {
+          ListItem() {
+            Text(I18n.t('connections_stale_banner', this.lastSuccessText()))
+              .fontSize(11)
+              .fontColor($r('sys.color.font_secondary'))
+              .width('100%')
+              .padding({ left: 4, right: 4 })
+          }
+        }
+        if (this.items.length === 0) {
+          ListItem() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.connection'))
+                .fontSize(30)
+                .fontColor([$r('sys.color.font_tertiary')])
+              Text(this.emptyTitle())
+                .fontSize(14)
+                .fontColor($r('sys.color.font_secondary'))
+                .textAlign(TextAlign.Center)
+              if (this.lastSuccessAt > 0 && !this.loaded) {
+                Text(this.lastSuccessText())
+                  .fontSize(11)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
+            }
+            .width('100%')
+            .padding({ top: 44, bottom: 44, left: 16, right: 16 })
+            .alignItems(HorizontalAlign.Center)
+          }
+        } else {
+          ForEach(this.items, (item: ConnectionInfo) => {
+            ListItem() {
+              this.ConnectionCard(item)
+            }
+          }, (item: ConnectionInfo) => item.id)
+        }
       }
-      Row({ space: 8 }) {
-        Button(this.checking ? $r('app.string.diag_checking') : $r('app.string.diag_run_checks'))
-          .height(32).fontSize(12).type(ButtonType.Capsule).layoutWeight(1)
-          .enabled(!this.checking)
-          .onClick(() => this.runChecks())
-        Button($r('app.string.experience_preview'))
-          .height(32).fontSize(12).type(ButtonType.Capsule).layoutWeight(1)
-          .backgroundColor($r('app.color.button_container_background'))
-          .fontColor($r('sys.color.font_primary'))
-          .enabled(!this.reportBuilding)
-          .onClick(() => this.previewReport())
-      }.width('100%')
-      if (this.reportPreview.length > 0) {
-        Text($r('app.string.experience_preview_hint')).fontSize(11).fontColor($r('sys.color.font_secondary')).width('100%')
-        Text(this.reportPreview).fontSize(12).copyOption(CopyOptions.None).width('100%')
-        Row({ space: 8 }) {
-          Button($r('app.string.diag_copy_report')).layoutWeight(1).constraintSize({ minHeight: 44 })
-            .onClick(() => { this.copyReport(); })
-          Button($r('app.string.experience_share')).id('diagnosticShare').layoutWeight(1).constraintSize({ minHeight: 44 })
-            .onClick(() => { this.shareReport(); })
-          Button($r('app.string.experience_close_preview')).layoutWeight(1).constraintSize({ minHeight: 44 })
-            .onClick(() => { this.reportPreview = ''; })
-        }.width('100%')
-      }
+      .width('100%')
+      .height(LayoutPolicy.matchParent)
+      .constraintSize({ maxWidth: 840 })
+      .padding({
+        left: isWidePhoneBreakpoint(this.widthBp) ? 16 : 12,
+        right: isWidePhoneBreakpoint(this.widthBp) ? 16 : 12
+      })
+      .contentStartOffset(ROOT_TITLE_HEIGHT + this.scrollInsets.top + 8)
+      .contentEndOffset(this.dockClearance + this.scrollInsets.bottom)
+      .scrollBar(BarState.Off)
+      .clipContent(ContentClipMode.BOUNDARY)
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+      .onAreaChange((_: Area, area: Area) => { this.edgeToEdge.measureScroll(area); })
     }
-    .padding(12).width('100%')
-    .backgroundColor($r('sys.color.comp_background_primary')).borderRadius(10)
+    .width('100%').height('100%')
+    .onAreaChange((_: Area, area: Area) => { this.edgeToEdge.measureSafe(area); })
+    .backgroundColor($r('sys.color.background_secondary'))
+  }
+
+  @Builder
+  private SummaryCard() {
+    Column({ space: 10 }) {
+      Row({ space: 8 }) {
+        Column({ space: 2 }) {
+          Text($r('app.string.connections_summary_active'))
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+          Text(String(this.items.length))
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('sys.color.font_primary'))
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Column({ space: 2 }) {
+          Text($r('app.string.home_upload'))
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+          Text(this.formatBytes(this.totalUp))
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.speed_up_icon'))
+            .maxLines(1)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Column({ space: 2 }) {
+          Text($r('app.string.home_download'))
+            .fontSize(11)
+            .fontColor($r('sys.color.font_tertiary'))
+          Text(this.formatBytes(this.totalDown))
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.speed_down_icon'))
+            .maxLines(1)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        if (this.items.length > 0) {
+          Button($r('app.string.connections_close_all'))
+            .type(ButtonType.Capsule)
+            .height(30)
+            .fontSize(12)
+            .fontColor($r('app.color.error'))
+            .backgroundColor('#14E84026')
+            .padding({ left: 12, right: 12 })
+            .onClick(() => { void this.closeAll(); })
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .padding(14)
+    .width('100%')
+    .borderRadius(16)
+    .backgroundColor($r('sys.color.comp_background_primary'))
   }
 
   @Builder
   private ErrorCard() {
-    Column({ space: 6 }) {
-      Text($r('app.string.connections_recent_failure', this.errorAt)).fontSize(11).fontColor($r('app.color.error')).width('100%')
+    Column({ space: 4 }) {
+      Text($r('app.string.connections_recent_failure', this.errorAt))
+        .fontSize(11).fontColor($r('app.color.error')).width('100%')
       Text(this.lastError)
         .fontSize(12).fontColor($r('sys.color.font_primary')).width('100%')
     }
     .padding(12).width('100%').alignItems(HorizontalAlign.Start)
-    .backgroundColor($r('sys.color.comp_background_primary')).borderRadius(10)
+    .backgroundColor($r('sys.color.comp_background_primary')).borderRadius(12)
   }
 
   @Builder
-  private ConnectionRow(item: ConnectionInfo) {
+  private ConnectionCard(item: ConnectionInfo) {
     Column({ space: 6 }) {
-      Row() {
-        Text(this.host(item)).fontSize(14).fontWeight(FontWeight.Medium).layoutWeight(1)
-        Text(item.metadata.network.toUpperCase()).fontSize(11).fontColor($r('sys.color.font_secondary'))
-      }.width('100%')
-      Text(item.chains.join(' → ') + (item.rule ? ' · ' + item.rule : '')).fontSize(11).fontColor($r('sys.color.font_tertiary'))
-      Row() {
-        Text('↑' + this.formatBytes(item.upload)).fontSize(11).fontColor($r('app.color.speed_up_icon'))
-        Text(' ↓' + this.formatBytes(item.download)).fontSize(11).fontColor($r('app.color.speed_down_icon')).margin({ left: 8 })
-        Blank()
-        Text(this.startTime(item)).fontSize(11).fontColor($r('sys.color.font_tertiary'))
-      }.width('100%')
-      if (this.expandedId === item.id) {
-        Column({ space: 4 }) {
-          this.DetailLine($r('app.string.connections_detail_type'), item.metadata.network.toUpperCase() + ' / ' + item.metadata.type)
-          this.DetailLine($r('app.string.connections_detail_rule'), item.rule || 'MATCH')
-          this.DetailLine($r('app.string.connections_detail_match'), this.rulePayload(item))
-          this.DetailLine($r('app.string.connections_detail_port'), item.metadata.destinationPort || '--')
-          this.DetailLine($r('app.string.connections_detail_process'), item.metadata.process || item.metadata.inboundName || '--')
-          Row({ space: 8 }) {
-            Button($r('app.string.connections_close_one')).height(30).fontSize(12).type(ButtonType.Capsule)
-              .backgroundColor($r('app.color.button_container_background'))
-              .fontColor($r('app.color.error'))
-              .onClick(() => this.closeOne(item.id))
-            Button($r('app.string.connections_collapse')).height(30).fontSize(12).type(ButtonType.Capsule)
-              .backgroundColor($r('app.color.button_container_background'))
-              .fontColor($r('sys.color.font_primary'))
-              .onClick(() => { this.expandedId = ''; })
-          }.width('100%').margin({ top: 4 })
-        }
-        .width('100%')
-        .padding({ top: 8 })
-      } else {
-        Text($r('app.string.connections_details')).fontSize(11).fontColor($r('app.color.brand'))
-          .width('100%').textAlign(TextAlign.End)
-          .onClick(() => { this.expandedId = item.id; })
+      Row({ space: 8 }) {
+        Text(this.host(item))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Text(item.metadata.network.toUpperCase())
+          .fontSize(10)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.brand_text'))
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(6)
+          .backgroundColor('#14477EFF')
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('sys.color.font_tertiary')])
       }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 6 }) {
+        Text(this.chainSummary(item))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (item.rule && item.rule.length > 0) {
+          Text(item.rule)
+            .fontSize(10)
+            .fontColor($r('sys.color.font_secondary'))
+            .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+            .borderRadius(6)
+            .backgroundColor($r('sys.color.background_secondary'))
+            .maxLines(1)
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 10 }) {
+        Text('↑ ' + this.formatBytes(item.upload))
+          .fontSize(11)
+          .fontColor($r('app.color.speed_up_icon'))
+        Text('↓ ' + this.formatBytes(item.download))
+          .fontSize(11)
+          .fontColor($r('app.color.speed_down_icon'))
+        Blank()
+        Text(this.startTime(item))
+          .fontSize(11)
+          .fontColor($r('sys.color.font_tertiary'))
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
-    // 注意：卡片整体不挂 onClick，展开/收起只走“详情/收起”入口，
-    // 避免内层按钮点击冒泡导致状态反复横跳。
-    .padding(12).width('100%').backgroundColor($r('sys.color.comp_background_primary')).borderRadius(10)
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .width('100%')
+    .backgroundColor($r('sys.color.comp_background_primary'))
+    .borderRadius(14)
+    .onClick(() => { this.openDetail(item); })
   }
 
   @Builder
-  private DetailLine(label: ResourceStr, value: string) {
-    Row() {
-      Text(label).fontSize(12).fontColor($r('sys.color.font_secondary')).width(72)
-      Text(value).fontSize(12).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-    }.width('100%')
+  private ConnectionDetailSheet() {
+    if (this.selectedItem !== null) {
+      Scroll() {
+        Column({ space: 14 }) {
+          Column({ space: 4 }) {
+            Text($r('app.string.connections_detail_title'))
+              .fontSize(17)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.font_primary'))
+            Text(this.host(this.selectedItem))
+              .fontSize(13)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+
+          Column({ space: 0 }) {
+            this.SheetDetailRow($r('app.string.connections_detail_type'),
+              this.selectedItem.metadata.network.toUpperCase() + ' / ' + (this.selectedItem.metadata.type || '--'))
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_chain'), this.chainSummary(this.selectedItem))
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_rule'), this.selectedItem.rule || 'MATCH')
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_match'), this.rulePayload(this.selectedItem))
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_dest'), this.destinationAddress(this.selectedItem))
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_source'), this.sourceAddress(this.selectedItem))
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_process'),
+              this.selectedItem.metadata.process || this.selectedItem.metadata.inboundName || '--')
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_start'), this.startTime(this.selectedItem))
+            this.SheetDivider()
+            this.SheetDetailRow($r('app.string.connections_detail_traffic'),
+              '↑ ' + this.formatBytes(this.selectedItem.upload) + '   ↓ ' + this.formatBytes(this.selectedItem.download))
+          }
+          .width('100%')
+          .backgroundColor($r('sys.color.comp_background_primary'))
+          .borderRadius(14)
+          .clip(true)
+
+          Button($r('app.string.connections_close_one'))
+            .width('100%')
+            .height(42)
+            .type(ButtonType.Capsule)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .backgroundColor('#14E84026')
+            .fontColor($r('app.color.error'))
+            .onClick(() => {
+              if (this.selectedItem !== null) {
+                void this.closeOne(this.selectedItem.id);
+              }
+            })
+        }
+        .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+        .width('100%')
+      }
+      .width('100%')
+      .scrollBar(BarState.Off)
+    }
+  }
+
+  @Builder
+  private SheetDivider() {
+    Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5).margin({ left: 14, right: 14 })
+  }
+
+  @Builder
+  private SheetDetailRow(label: ResourceStr, value: string) {
+    Row({ space: 12 }) {
+      Text(label)
+        .fontSize(13)
+        .fontColor($r('sys.color.font_secondary'))
+        .width(78)
+      Text(value)
+        .fontSize(13)
+        .fontColor($r('sys.color.font_primary'))
+        .layoutWeight(1)
+        .textAlign(TextAlign.End)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .alignItems(VerticalAlign.Center)
   }
 }

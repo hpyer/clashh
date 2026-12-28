@@ -4,13 +4,16 @@ import { DividerMode, HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
 import { HomePage } from './HomePage';
 import { ConfigurationPage } from './ConfigurationPage';
+import { ConnectionsPage } from './ConnectionsPage';
 import { MorePage } from './MorePage';
 import { I18n } from 'proxy_core';
 
-/** 本版只展示首页、配置、工具。 */
+/** 底部导航栏：首页、配置、连接、工具。 */
 const TAB_HOME = 0;
 const TAB_CONFIG = 1;
-const TAB_TOOLS = 2;
+const TAB_CONNECTIONS = 2;
+const TAB_TOOLS = 3;
+const DOCK_TAB_COUNT = 4;
 const DOCK_HEIGHT = 52;
 // 与 HMTrans 的原生悬浮标签栏保持同样的垂直布局。
 const DOCK_BOTTOM_MARGIN = 24;
@@ -19,7 +22,7 @@ const DOCK_CONTENT_GAP = 20;
 const DOCK_GRADIENT_HEIGHT = 88;
 const DOCK_SIDE_MARGIN = 16;
 const DOCK_MIN_SIDE_MARGIN = 8;
-const DOCK_WIDTH = 228;
+const DOCK_WIDTH = 288;
 const DOCK_ITEM_WIDTH = 66;
 const DOCK_MIN_ITEM_WIDTH = 44;
 
@@ -73,17 +76,18 @@ struct Index {
   }
 
   private dockWidth(): number {
-    // 与 HMTrans 一样用 228vp，只在极窄分屏里收窄。
+    // 4 个标签默认 288vp，只在极窄分屏里收窄。
     return Math.min(DOCK_WIDTH,
-      Math.max(DOCK_MIN_ITEM_WIDTH * 3 + 24, this.dockViewportWidth - 2 * this.dockSideMargin()));
+      Math.max(DOCK_MIN_ITEM_WIDTH * DOCK_TAB_COUNT + 24, this.dockViewportWidth - 2 * this.dockSideMargin()));
   }
 
   private dockItemWidth(): number {
-    return Math.min(DOCK_ITEM_WIDTH, Math.floor((this.dockWidth() - 24) / 3));
+    return Math.min(DOCK_ITEM_WIDTH, Math.floor((this.dockWidth() - 24) / DOCK_TAB_COUNT));
   }
 
   private showDock(): boolean {
     return this.currentIndex === TAB_HOME ||
+      this.currentIndex === TAB_CONNECTIONS ||
       (this.currentIndex === TAB_CONFIG && !this.configDestinationVisible) ||
       (this.currentIndex === TAB_TOOLS && !this.toolDestinationVisible);
   }
@@ -135,6 +139,9 @@ struct Index {
         .tabBar(this.TabBuilder(TAB_CONFIG, $r('sys.symbol.doc_text_fill'), $r('app.string.tab_config'), 'tab_config'))
       TabContent() { this.TransparentTab() }
         .backgroundColor(Color.Transparent)
+        .tabBar(this.TabBuilder(TAB_CONNECTIONS, $r('sys.symbol.connection'), $r('app.string.tab_connections'), 'tab_connections'))
+      TabContent() { this.TransparentTab() }
+        .backgroundColor(Color.Transparent)
         .tabBar(this.TabBuilder(TAB_TOOLS, $r('sys.symbol.square_grid_2x2'), $r('app.string.tab_more'), 'tab_more'))
     }
     // 固定高度只负责胶囊和材质采样；真实底边由可扩展的外层视口负责。
@@ -181,6 +188,11 @@ struct Index {
           onDestinationVisibilityChanged: (visible: boolean) => { this.configDestinationVisible = visible; }
         })
           .visibility(this.currentIndex === TAB_CONFIG ? Visibility.Visible : Visibility.None)
+        ConnectionsPage({
+          active: this.currentIndex === TAB_CONNECTIONS,
+          dockClearance: this.dockClearance()
+        })
+          .visibility(this.currentIndex === TAB_CONNECTIONS ? Visibility.Visible : Visibility.None)
         MorePage({
           dockClearance: this.dockClearance(),
           onDestinationVisibilityChanged: (visible: boolean) => { this.toolDestinationVisible = visible; }

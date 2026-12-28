@@ -27,7 +27,7 @@ test('diagnostic accepts actual numeric package version and rounds bounded count
   assert.equal(value.vpn,'inactive');
 });
 test('copy and share use only user visible preview, not original errors or log details', () => {
-  const s = read('pages/ConnectionsPage.ets');
+  const s = read('pages/DiagnosticsPage.ets');
   const exportBlock = s.slice(s.indexOf('  async copyReport()'),s.indexOf('  private clockTime()'));
   assert.match(exportBlock,/createData\(pasteboard\.MIMETYPE_TEXT_PLAIN, this.reportPreview\)/);
   assert.match(exportBlock,/content: this.reportPreview/);
@@ -35,7 +35,11 @@ test('copy and share use only user visible preview, not original errors or log d
   assert.match(s,/onHidden\(\(\) => this.setPageShown\(false\)\)/);
 });
 test('connection/log/traffic lifecycle is visibility and foreground aware', () => {
-  for (const file of ['ConnectionsPage','LogsPage','TrafficPage']) {
+  const connections = read('pages/ConnectionsPage.ets');
+  assert.match(connections,/ClashH.appForeground/);
+  assert.match(connections,/this.pageShown && this.appForeground/);
+  assert.match(connections,/onActiveChanged\(\): void/);
+  for (const file of ['LogsPage','TrafficPage']) {
     const s = read('pages/'+file+'.ets');
     assert.match(s,/ClashH.appForeground/);
     assert.match(s,/this.pageShown && this.appForeground/);
