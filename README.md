@@ -60,7 +60,7 @@ ClashH 是一款基于 **mihomo** 内核的 HarmonyOS 原生网络代理应用�
 | [DevEco Studio](https://developer.huawei.com/consumer/cn/deveco-studio/) | 支持 HarmonyOS API 26（SDK 26.0.0） | 提供 OHOS SDK、NDK、`hvigorw`、`ohpm`、`hdc` |
 | [go-ohos](https://gitcode.com/openharmony-sig/ohos_golang_go) | OpenHarmony SIG Go 1.24+（支持 `arm64`） | 用于交叉编译 `libflclash.so`（见仓库 Releases） |
 | [Go](https://go.dev/dl/) | 1.24+ | 运行宿主端 Go 单元测试 |
-| [Node.js](https://nodejs.org/) | 24+ | 运行宿主端 ArkTS/TS 回归测试与官网开发 |
+| [Node.js](https://nodejs.org/) | 24+ | 运行宿主端 ArkTS/TS 回归测试 |
 | [Python 3](https://www.python.org/downloads/) | 3.x | 生成 OHOS TUN 编译 overlay |
 | 测试设备 | HarmonyOS 6.1（API 23+）ARM64 真机 | VPN / TUN 与桌面卡片需在真机验证（模拟器不支持） |
 
@@ -140,15 +140,6 @@ cd proxy_core/src/flclash && python3 -m unittest test_ohos_tun_overlay.py
 # 4. Shell 语法与敏感信息检查
 for f in scripts/*.sh proxy_core/src/flclash/*.sh; do bash -n "$f"; done
 bash scripts/check-no-secrets.sh
-```
-
-### 6. 官网本地开发（可选）
-
-```bash
-cd website
-npm install
-npm run dev       # http://127.0.0.1:5173/
-npm run build     # 产物输出至 website/dist/
 ```
 
 更完整的环境排查与命令行签名安装流程见 [构建指南](docs/build.md) 与 [从 0 到真机安装指南](docs/guide/zero-to-device-install.md)。

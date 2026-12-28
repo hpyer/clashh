@@ -48,10 +48,7 @@ test('wide card keeps connection, empty-config and open-app actions',()=>{
 test('desktop card dedicated batch testing is removed; app latency regression remains',()=>{
  const entry=read('entryability/EntryAbility.ets');
  const store=read('service/CardStateStore.ets');
- const web=readFileSync(new URL('../website/src/components/HighlightsSection.vue',import.meta.url),'utf8');
  assert.doesNotMatch(entry+store+card,/testCardDelays|CARD_DELAY_METHOD|delayBusy/);
- assert.doesNotMatch(web,/widget--large|testWidget|2×2/);
- assert.match(web,/widget--wide/);
 });
 test('current remains counted when group membership excludes it', () => {
   const raw={proxies:{GLOBAL:{name:'GLOBAL',type:'Selector',now:'Directly selected',all:[]},'Directly selected':{name:'Directly selected',type:'Vless',history:[]}}};

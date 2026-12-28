@@ -197,7 +197,7 @@ test('return to system English immediately uses scoped English resources even if
   assert.deepEqual(combos,['zh-CN','en-US']); assert.equal(config.locale,'zh-CN');
 });
 
-test('current launcher icon and transparent logo are separate and consistent across app and website', () => {
+test('current launcher icon and transparent logo are separate and consistent in app', () => {
   const media=new URL('../AppScope/resources/base/media/',import.meta.url);
   const app=readFileSync(new URL('../AppScope/app.json5',import.meta.url),'utf8');
   const module=readFileSync(new URL('../entry/src/main/module.json5',import.meta.url),'utf8');
@@ -210,10 +210,6 @@ test('current launcher icon and transparent logo are separate and consistent acr
     assert.equal(img.readUInt32BE(16),1024); assert.equal(img.readUInt32BE(20),1024);
     assert.equal(img[25],6); // RGBA; transparent Logo remains distinct from launcher.
   }
-  assert.deepEqual(readFileSync(new URL('../website/public/brand/clashh-logo.png',import.meta.url)),logo);
-  assert.equal(existsSync(new URL('../website/public/brand/box-cat.png',import.meta.url)),false);
-  assert.equal(existsSync(new URL('../website/public/brand/cat-mark.png',import.meta.url)),false);
-  assert.deepEqual(readFileSync(new URL('../website/public/favicon.png',import.meta.url)),icon);
   assert.match(app,/\$media:launcher_layered/);
   assert.match(module,/"icon": "\$media:launcher_layered"/);
   const layered=JSON.parse(readFileSync(new URL('launcher_layered.json',media),'utf8'))['layered-image'];

@@ -8,7 +8,7 @@ ClashH 是一款基于 **mihomo** 内核（`Alpha` @ `f295ba6da4928af24f6f4c15f7
 
 ### 仓库结构与架构
 
-ClashH 采用四层原生架构（另含静态官网与宿主回归测试集）：
+ClashH 采用四层原生架构（另含宿主回归测试集）：
 
 - **`entry/`**（HarmonyOS HAP，ArkTS / ArkUI）：主界面（`pages/`、`components/`、`viewmodel/`）、`EntryAbility`、核心服务（`VpnControlService`、`BackgroundKeeper`、`VpnRecovery`、`ProfileRepository`、`BackupService`）以及 1×2 动态桌面服务卡片（`entry/src/main/ets/widget/pages/ClashCard.ets`）。
 - **`proxy_core/`**（HarmonyOS HAR，ArkTS + NAPI）：`ClashClient`（RPC 客户端）、`SocketProxyService`（基于 Unix Domain LocalSocket 与 NDJSON 分帧的 RPC 服务端）、`ClashVpnAbility`（`VpnExtensionAbility`），以及位于 `proxy_core/src/main/cpp/types/libflclash/` 的 NAPI `.d.ts` 声明。
@@ -16,7 +16,6 @@ ClashH 采用四层原生架构（另含静态官网与宿主回归测试集）�
 - **`kernel/`**：上游 mihomo 版本锁定脚本（`upstream.sh`）、补丁（`patches/`）与内核说明（`kernel/README.md`）。上游内核源码（`proxy_core/src/flclash/core/`）由脚本拉取生成，不提交到 Git。
 - **`tools/`**：宿主端 Node.js 24 自动化回归测试（`tools/*.test.mjs`），通过 Node 的 `stripTypeScriptTypes` 直接加载并测试真实 ArkTS/TS 模块。
 - **`scripts/`**：仓库密钥与签名材料检查（`check-no-secrets.sh`）、发布标签一致性检查（`check-release-consistency.sh`）以及 GPL-3.0 内核源码打包脚本（`package-kernel-source.sh`）。
-- **`website/`**：基于 Vue 3 + Vite 的静态产品官网（Node >= 22，部署于 Cloudflare Pages）。
 - **`docs/`**：架构设计（`docs/architecture/overview.md`）、RPC 协议（`docs/api/protocol.md`）、构建指南（`docs/build.md`）以及从 0 到真机安装指南（`docs/guide/zero-to-device-install.md`）。
 
 ## 环境准备命令
@@ -66,12 +65,6 @@ ohpm install --all
 
 若不先用 DevEco Studio 打开工程而直接命令行构建，需确认 `hvigor/hvigor-config.json5` 已存在（详见 `docs/guide/zero-to-device-install.md`）。
 
-### 4. 安装官网依赖
-
-```bash
-cd website && npm install
-```
-
 ## 开发工作流
 
 ### HarmonyOS 应用（ArkTS / UI）
@@ -99,15 +92,6 @@ hvigorw --no-daemon --mode module -p product=default -p buildMode=release assemb
 ### Go 内核修改
 
 修改 `proxy_core/src/flclash/` 下代码后，先运行宿主端 Go 测试，再通过 `./build.sh arm64` 重新生成 `libflclash.so`，最后重新执行 `hvigorw ... assembleHap`。
-
-### 官网本地开发
-
-```bash
-cd website
-npm run dev       # http://127.0.0.1:5173/
-npm run build     # 产物输出到 website/dist/
-npm run preview
-```
 
 ## 测试指南
 
@@ -207,10 +191,6 @@ bash scripts/check-release-consistency.sh --tag v0.2.0 --require-worktree-match
 # 输出：dist/clashh-kernel-src-<版本号>.tar.gz
 ```
 
-### 官网部署
-
-Cloudflare Pages 直接以 `website/` 为根目录构建，构建命令 `npm ci && npm run build`，输出目录 `dist`。
-
 ## 安全注意事项
 
 - **严禁提交签名材料或敏感信息**：`build-profile.json5`、`.sign/`、证书、密钥库（`.p12`、`.cer`、`.p7b`、`.csr`）、口令、华为账号 token、订阅链接、节点凭据及原始日志均须保留在本地且不被 Git 跟踪。
@@ -221,7 +201,7 @@ Cloudflare Pages 直接以 `website/` 为根目录构建，构建命令 `npm ci 
 
 ## 提交与 Pull Request 规范
 
-- 提交信息遵循 Conventional Commits（可选作用域），例如 `feat(ui): ...`、`fix(global): ...`、`perf(startup): ...`、`chore(ui): ...`、`build(kernel): ...`、`docs(website): ...`。
+- 提交信息遵循 Conventional Commits（可选作用域），例如 `feat(ui): ...`、`fix(global): ...`、`perf(startup): ...`、`chore(ui): ...`、`build(kernel): ...`、`docs(readme): ...`。
 - 提交或发起 PR 前，确保以下检查全部通过：
   1. `for f in scripts/*.sh proxy_core/src/flclash/*.sh; do bash -n "$f"; done`
   2. `bash scripts/check-no-secrets.sh`
