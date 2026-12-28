@@ -15,16 +15,14 @@ export function subscriptionRowKey(profile: Profile, hasRescue: boolean = false,
     quota?.total ?? null, quota?.expire ?? null, hasRescue, cleanupPending]);
 }
 
-/** 置顶优先；未置顶的当前配置仍靠前，其余保持索引原顺序，不改写配置选择。 */
-export function sortProfilesForPresentation(profiles: Profile[], currentUid: string): Profile[] {
+/** 仅按手动置顶排序，其余严格保持原列表顺序；切换当前生效配置不再将其置顶。 */
+export function sortProfilesForPresentation(profiles: Profile[], _currentUid: string = ''): Profile[] {
   const result = profiles.slice();
   result.sort((a: Profile, b: Profile): number => {
     if (a.uid === b.uid) return 0;
     const ap = a.pinnedAt ?? 0;
     const bp = b.pinnedAt ?? 0;
     if (ap > 0 || bp > 0) return bp - ap;
-    if (a.uid === currentUid) return -1;
-    if (b.uid === currentUid) return 1;
     return 0;
   });
   return result;

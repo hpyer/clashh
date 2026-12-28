@@ -16,7 +16,8 @@ function method(source,begin,end,bindings={}){
 }
 test('pin sort is stable, independent of current, and does not mutate source order',()=>{
  const profiles=[{uid:'a'},{uid:'current'},{uid:'b',pinnedAt:10},{uid:'c',pinnedAt:20},{uid:'d'}];
- assert.deepEqual(sortProfilesForPresentation(profiles,'current').map(x=>x.uid),['c','b','current','a','d']);
+ assert.deepEqual(sortProfilesForPresentation(profiles,'current').map(x=>x.uid),['c','b','a','current','d']);
+ assert.deepEqual(sortProfilesForPresentation(profiles,'d').map(x=>x.uid),['c','b','a','current','d']);
  assert.deepEqual(profiles.map(x=>x.uid),['a','current','b','c','d']);
  assert.notEqual(subscriptionRowKey(profiles[0]),subscriptionRowKey({...profiles[0],pinnedAt:1}));
 });
