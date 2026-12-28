@@ -16,6 +16,8 @@ import { groupDisplayName } from '../service/ShareLinkModel';
 // 延迟着色阈值（ms），与原代理页保持一致。
 const DELAY_GOOD_MS = 280;
 const DELAY_FAIR_MS = 660;
+/** 启动/切换配置后稍等内核 DNS 与初始分组就绪再发起自动探测，减少冷启动超时。 */
+const AUTO_PROBE_DELAY_MS = 1200;
 
 @Component
 export struct HomeProxySection {
@@ -75,6 +77,8 @@ export struct HomeProxySection {
   /** 记录各节点最近一次自动探测时间，用于陈旧(stale)后自动刷新且避免短时间内重复触发。 */
   private lastAutoProbeAt: Map<string, number> = new Map();
   private lastAutoProbeProfile: string = '';
+  private autoProbeTimer: number = -1;
+  private latestRoutes: Map<string, GroupRoute> = new Map();
 
   aboutToAppear(): void {
     this.vm.onChange = () => {
@@ -92,14 +96,23 @@ export struct HomeProxySection {
       this.refresh();
     } else {
       // 离开首页时取消尚未发出的测速任务，并作废尚在等待租约的预览刷新。
+      this.cancelAutoProbeTimer();
       this.vm.cancelRefresh();
       this.vm.cancelDelayTests();
     }
   }
 
   aboutToDisappear(): void {
+    this.cancelAutoProbeTimer();
     this.vm.cancelRefresh();
     this.vm.cancelDelayTests();
+  }
+
+  private cancelAutoProbeTimer(): void {
+    if (this.autoProbeTimer !== -1) {
+      clearTimeout(this.autoProbeTimer);
+      this.autoProbeTimer = -1;
+    }
   }
 
   private refresh(): void {
@@ -174,7 +187,29 @@ export struct HomeProxySection {
     const now = Date.now();
     this.rows.update(displayGroups, this.vm.proxies, this.vm.expanded, this.vm.testingGroup,
       (name: string) => this.vm.delayDisplay(name, now), plan.routes, true);
-    this.autoProbeVisibleExits(displayGroups, plan.routes, now);
+    this.latestRoutes = plan.routes;
+    this.scheduleAutoProbe(displayGroups);
+  }
+
+  /** 启动或切换配置后延迟触发自动探测，避开内核刚 Load 时的 DNS/TLS 冷启动高峰。 */
+  private scheduleAutoProbe(groups: ProxyGroup[]): void {
+    if (!this.active || !this.vm.liveLoaded || this.vm.mode === 'direct' || groups.length === 0 ||
+      this.vm.testingGroup.length > 0 || this.vm.testingAll) {
+      this.cancelAutoProbeTimer();
+      return;
+    }
+    if (this.lastAutoProbeProfile !== this.vm.profileKey) {
+      this.lastAutoProbeProfile = this.vm.profileKey;
+      this.lastAutoProbeAt.clear();
+      this.cancelAutoProbeTimer();
+    }
+    if (this.autoProbeTimer !== -1) {
+      return;
+    }
+    this.autoProbeTimer = setTimeout(() => {
+      this.autoProbeTimer = -1;
+      this.autoProbeVisibleExits(this.visibleGroups, this.latestRoutes, Date.now());
+    }, AUTO_PROBE_DELAY_MS);
   }
 
   /** 进入首页、切回前台或延迟过期(stale)时，自动刷新可见代理组当前出口的延迟。 */
@@ -182,10 +217,6 @@ export struct HomeProxySection {
     if (!this.active || !this.vm.liveLoaded || this.vm.mode === 'direct' || groups.length === 0 ||
       this.vm.testingGroup.length > 0 || this.vm.testingAll) {
       return;
-    }
-    if (this.lastAutoProbeProfile !== this.vm.profileKey) {
-      this.lastAutoProbeProfile = this.vm.profileKey;
-      this.lastAutoProbeAt.clear();
     }
     const targets: string[] = [];
     for (let i = 0; i < groups.length; i++) {
@@ -215,6 +246,7 @@ export struct HomeProxySection {
       this.toast(this.getStr('app.string.home_proxy_loading'));
       return;
     }
+    this.cancelAutoProbeTimer();
     const group = this.vm.groups.find((item) => item.name === name);
     if (group !== undefined) void this.vm.testGroup(group);
   }
@@ -224,6 +256,7 @@ export struct HomeProxySection {
       this.toast(this.getStr('app.string.home_proxy_loading'));
       return;
     }
+    this.cancelAutoProbeTimer();
     if (this.visibleGroups.length > 0) {
       void this.vm.testAllGroups(this.visibleGroups);
     }

@@ -55,12 +55,14 @@ interface ConnectionsPayload {
 export const REQUEST_HISTORY_KERNEL_LIMIT: number = 1000;
 /** 请求记录每页展示条数：内核最多 1000 条，客户端分页避免一次渲染上千行。 */
 export const REQUEST_HISTORY_PAGE_SIZE: number = 100;
-/** 单节点测速时内核超时：VpnAbility testDelay 固定传 timeout:3000。 */
-export const KERNEL_DELAY_TIMEOUT_MS: number = 3000;
+/** 单节点测速时内核超时：VpnAbility testDelay 固定传 timeout:5000，给冷启动 DNS/TLS 握手留出余量。 */
+export const KERNEL_DELAY_TIMEOUT_MS: number = 5000;
 /** 内核批量测速每轮节点数：兼容既有常量导出。 */
 export const KERNEL_DELAY_BATCH_SIZE: number = 8;
 /** 客户端批量测速最大并发数：滑动窗口并发池 + LocalSocket 串行发送，兼顾速度与稳定性。 */
 export const DELAY_TEST_CONCURRENCY: number = 10;
+/** 自动探测并发数：启动/切换配置后使用更温和的并发，避免与冷启动 DNS/TLS 抢占导致误超时。 */
+export const AUTO_PROBE_CONCURRENCY: number = 4;
 const DELAY_PROBE_ERROR: number = -2;
 /** 批量测速期间 UI 刷新合并间隔（ms）：避免每秒数十次全列表 diff 抢占 UI 线程。 */
 const DELAY_NOTIFY_THROTTLE_MS: number = 150;
@@ -1119,9 +1121,20 @@ export class ProxyViewModel {
       }
     }
     if (unique.length === 0) return;
+    const startProfile = this.profileUid;
     const run = this.delayGroupRun;
-    await this.runBatchDelay(unique, run);
-    if (run !== this.delayGroupRun) return;
+    await this.runBatchDelay(unique, run, AUTO_PROBE_CONCURRENCY);
+    if (run !== this.delayGroupRun || this.profileUid !== startProfile) return;
+    // 冷启动或切换配置后首次探测常因 DNS/TLS 未预热出现短暂超时；对超时节点静默补测一次。
+    const timedOut = unique.filter((name: string) => this.delays[name] === -1);
+    if (timedOut.length > 0 && this.testingGroup.length === 0 && !this.testingAll) {
+      await new Promise<void>((resolve: () => void) => setTimeout(resolve, 600));
+      if (run === this.delayGroupRun && this.profileUid === startProfile &&
+        this.testingGroup.length === 0 && !this.testingAll) {
+        await this.runBatchDelay(timedOut, run, AUTO_PROBE_CONCURRENCY);
+      }
+    }
+    if (run !== this.delayGroupRun || this.profileUid !== startProfile) return;
     this.notify();
     try {
       await this.queryGroups();
@@ -1158,7 +1171,7 @@ export class ProxyViewModel {
    * - 单节点失败只落该节点故障/超时，绝不因整批 RPC 超时而把全组覆写成超时；
    * - 页面离开或配置切换时可中止尚未发出的待测任务。
    */
-  private async runBatchDelay(names: string[], run: number): Promise<void> {
+  private async runBatchDelay(names: string[], run: number, maxConcurrency: number = DELAY_TEST_CONCURRENCY): Promise<void> {
     if (names.length === 0) return;
     const startProfile = this.profileUid;
     const token = this.delayBook.beginMany(names);
@@ -1167,7 +1180,7 @@ export class ProxyViewModel {
     this.syncTesting();
     this.notify();
     const timeout = singleDelayProbeTimeoutMs();
-    const concurrency = Math.min(DELAY_TEST_CONCURRENCY, names.length);
+    const concurrency = Math.min(maxConcurrency, names.length);
     let cursor = 0;
     let client = this.client;
     try {

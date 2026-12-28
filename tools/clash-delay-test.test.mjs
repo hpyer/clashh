@@ -261,3 +261,34 @@ test('ClashClient serializes concurrent LocalSocket send calls without overlappi
   assert.deepEqual(results, ['{"delay":55}', '{"delay":55}', '{"delay":55}', '{"delay":55}']);
   await client.disconnect();
 });
+
+test('testNodes retries cold-start timeouts once with bounded auto-probe concurrency', async () => {
+  const attempts = new Map();
+  const client = {
+    request(method, params) {
+      if (method === 4) {
+        return Promise.resolve(JSON.stringify({ proxies: vm.proxies, mode: 'rule' }));
+      }
+      const name = params[0];
+      const count = (attempts.get(name) ?? 0) + 1;
+      attempts.set(name, count);
+      if (name === 'ColdNode' && count === 1) {
+        return Promise.resolve(JSON.stringify({ delay: 0, failure: 'timeout' }));
+      }
+      return Promise.resolve(JSON.stringify({ delay: name === 'ColdNode' ? 92 : 45 }));
+    }
+  };
+
+  const { ProxyViewModel } = loadProxyViewModel(client);
+  const vm = new ProxyViewModel();
+  vm.proxies = {
+    ColdNode: { name: 'ColdNode', type: 'Vless', history: [] },
+    WarmNode: { name: 'WarmNode', type: 'Trojan', history: [] }
+  };
+  await vm.testNodes(['ColdNode', 'WarmNode']);
+  assert.equal(attempts.get('WarmNode'), 1);
+  assert.equal(attempts.get('ColdNode'), 2);
+  assert.equal(vm.delayDisplay('WarmNode', Date.now()).value, 45);
+  assert.equal(vm.delayDisplay('ColdNode', Date.now()).state, 'fresh');
+  assert.equal(vm.delayDisplay('ColdNode', Date.now()).value, 92);
+});

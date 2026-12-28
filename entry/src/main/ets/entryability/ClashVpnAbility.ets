@@ -1119,7 +1119,7 @@ class ClashVpnServiceImpl extends ClashVpnService {
   private async testDelay(proxyName: string): Promise<string> {
     const raw = await asyncTestDelay(JSON.stringify({
       'proxy-name': proxyName,
-      timeout: 3000,
+      timeout: 5000,
       'test-url': DEFAULT_TEST_URL
     } as DelayRequest));
     try {
