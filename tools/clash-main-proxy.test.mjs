@@ -175,4 +175,6 @@ test('compact place omits administrative districts, details keep the whole locat
   const unknown=parse(JSON.stringify({...input,country_code:'-',city:'日本'}));
   assert.equal(unknown.flag,'🌐');
   assert.equal(unknown.place,'日本');
+  const tw=parse(JSON.stringify({...input,country:'Taiwan',country_code:'TW',region:'Taipei',city:'Taipei'}));
+  assert.equal(tw.flag,'🇨🇳');
 });

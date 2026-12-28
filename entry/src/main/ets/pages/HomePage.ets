@@ -8,7 +8,7 @@ import { immersiveRootTitle, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestin
 import { BreakpointFunction2D } from '../common/breakpoint/BreakPointSystem2D';
 import { ExitChecker, ExitCheckState } from '../service/ExitIp';
 import { HomeProxySection } from '../components/HomeProxySection';
-import { common } from '@kit.AbilityKit';
+import { bundleManager, common } from '@kit.AbilityKit';
 import { backgroundKeeper } from '../service/BackgroundKeeper';
 import { recoverVpnIfNeeded } from '../service/VpnRecovery';
 import { VpnControlService } from '../service/VpnControlService';
@@ -68,6 +68,7 @@ export struct HomePage {
   private proxyModeRefreshPending: boolean = false;
   @State private reconnecting: boolean = false;
   @State private connectError: string = '';
+  @State private appVersionName: string = '';
   // Cold-start recovery must get the profile lease before any preview load.
   @State private previewReady: boolean = false;
   private warmUpStarted: boolean = false;
@@ -80,6 +81,14 @@ export struct HomePage {
   };
 
   aboutToAppear(): void {
+    try {
+      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
+      if (info.versionName.length > 0) {
+        this.appVersionName = 'v' + info.versionName;
+      }
+    } catch (_) {
+      // 查询失败时不展示版本号角标。
+    }
     this.checker.onChange = (result: ExitCheckState) => { this.ipResult = result; };
     this.vm.onStateChange = (s: HomeState) => {
       const wasConnected = this.state.connected;
@@ -440,11 +449,23 @@ export struct HomePage {
   private BrandTitle() {
     Row({ space: 10 }) {
       Image($r('app.media.clashh_logo')).width(36).height(36).objectFit(ImageFit.Contain)
-      Text('ClashH')
-        .fontSize(21)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('sys.color.font_primary'))
-        .layoutWeight(1)
+      Row({ space: 4 }) {
+        Text('ClashH')
+          .fontSize(21)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.font_primary'))
+        if (this.appVersionName.length > 0) {
+          Text(this.appVersionName)
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand_text'))
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .borderRadius(6)
+            .backgroundColor('#14477EFF')
+        }
+      }
+      .alignItems(VerticalAlign.Top)
+      .layoutWeight(1)
       Row({ space: 5 }) {
         if (this.ipResult.busy) {
           LoadingProgress().width(14).height(14).color($r('app.color.brand_text'))
@@ -517,15 +538,20 @@ export struct HomePage {
         onGoConfig: () => this.onGoConfig(),
         onSelected: () => {
           if (this.state.connected && !this.state.connecting && !this.reconnecting) {
-            this.checker.onNodeChanged(true, I18n.t('ip_lang') === 'en');
+            this.scheduleAutoIpCheck(450);
           }
         },
         onRoute: (exit: string, mode: string, key: string) => {
-          if (this.routeKey !== key) this.checker.reset();
+          const hadRoute = this.routeKey.length > 0;
+          const effectiveChanged = hadRoute && (this.routeMode !== mode || this.routeExit !== exit);
           backgroundKeeper.setExit(exit);
           this.routeExit = exit;
           this.routeMode = mode;
           this.routeKey = key;
+          if (effectiveChanged && this.state.connected && !this.state.connecting && !this.reconnecting) {
+            // 仅在已连接且代理模式或主出口真正变化时防抖重测，避免无关分组刷新或首帧加载清空 IP 结果。
+            this.scheduleAutoIpCheck(450);
+          }
         },
         overview: () => { this.HomeOverview(); },
         contentWidth: PageWidth(this.widthBp, this.heightBp),

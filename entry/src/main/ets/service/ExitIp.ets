@@ -46,9 +46,7 @@ export function parseExitInfo(body: string): ExitInfo {
   const places = [label(result.country), label(result.region), label(result.city)];
   const location = places.filter((place: string, i: number) => !!place && places.indexOf(place) === i).join(' · ');
   // Use the observed country, never the name or emoji of the selected proxy.
-  const code = label(result.country_code).toUpperCase();
-  const flag = /^[A-Z]{2}$/.test(code) ?
-    String.fromCodePoint(0x1F1E6 + code.charCodeAt(0) - 65, 0x1F1E6 + code.charCodeAt(1) - 65) : '🌐';
+  const flag = flagFromCountryCode(label(result.country_code));
   const city = places[2];
   const country = places[0];
   const place = country && city && city !== country ? country + ' · ' + city : country || city || places[1];
@@ -72,8 +70,9 @@ interface IpSbResponse {
 
 function flagFromCountryCode(code: string): string {
   const upper = code.toUpperCase();
-  return /^[A-Z]{2}$/.test(upper)
-    ? String.fromCodePoint(0x1F1E6 + upper.charCodeAt(0) - 65, 0x1F1E6 + upper.charCodeAt(1) - 65)
+  const normalized = upper === 'TW' ? 'CN' : upper;
+  return /^[A-Z]{2}$/.test(normalized)
+    ? String.fromCodePoint(0x1F1E6 + normalized.charCodeAt(0) - 65, 0x1F1E6 + normalized.charCodeAt(1) - 65)
     : '🌐';
 }
 
