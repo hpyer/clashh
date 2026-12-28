@@ -35,10 +35,11 @@ ClashH 是一款基于 **mihomo** 内核的 HarmonyOS 原生网络代理应用�
 ## 界面预览
 
 <p align="center">
-  <img src="docs/screenshots/01-home.png" width="22%" alt="首页：连接、速率、分流模式与代理选择">
-  <img src="docs/screenshots/03-config.png" width="22%" alt="配置：订阅、月流量与代理供应商">
-  <img src="docs/screenshots/04-tools.png" width="22%" alt="工具：连接诊断、日志与设置">
-  <img src="docs/screenshots/05-config-detail.png" width="22%" alt="配置详情：名称、订阅地址与保存">
+  <img src="docs/screenshots/01-home.png" width="18.5%" alt="首页：连接、速率、出口 IP、分流模式与代理选择">
+  <img src="docs/screenshots/03-config.png" width="18.5%" alt="配置：订阅、月流量与代理供应商">
+  <img src="docs/screenshots/02-connections.png" width="18.5%" alt="连接：活跃连接、实时流量与匹配规则">
+  <img src="docs/screenshots/04-tools.png" width="18.5%" alt="工具：网络诊断、日志与设置">
+  <img src="docs/screenshots/05-config-detail.png" width="18.5%" alt="配置详情：名称、订阅地址与保存">
 </p>
 
 <sub>以上为脱敏界面预览，实际效果以当前源码构建为准。</sub>
