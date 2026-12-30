@@ -1,3 +1,4 @@
+import { PageFade } from '../common/PageTransition';
 import { showClashToast, showClashDialog } from '../common/ClashPopup';
 // ConfigurationPage：配置页
 // 功能：订阅列表、扫码/链接/文件导入、新建、启用/更新/删除
@@ -99,6 +100,7 @@ export struct ConfigurationPage {
   @State private pinChanging: boolean = false;
   private swipeBusy: boolean = false;
   private client: ClashClient = ClashClient.getInstance();
+  @State private pageFade: PageFade = new PageFade();
   private pathStack: NavPathStack = new NavPathStack();
   onDestinationVisibilityChanged: (visible: boolean) => void = () => {};
   @StorageLink('ClashH.profileChangeEpoch') @Watch('onProfileChanged') profileChangeEpoch: number = 0;
@@ -1182,6 +1184,8 @@ export struct ConfigurationPage {
       this.ProfileRoot()
     }
     .mode(NavigationMode.Stack)
+    .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation) =>
+      this.pageFade.create(this.getUIContext(), from, to, operation))
     .title($r('app.string.tab_config'), this.configurationTitle)
     .titleMode(NavigationTitleMode.Mini)
     .hideBackButton(true)
@@ -1450,6 +1454,7 @@ export struct ConfigurationPage {
         .scrollBar(BarState.Off)
       }
       .title($r('app.string.config_detail_title'), this.destinationTitle)
+      .opacity(this.pageFade.opacityFor(name))
       .menus([{
         value: this.savingMetadata ? I18n.t('config_saving') : I18n.t('common_save'),
         symbolIcon: this.saveIcon,

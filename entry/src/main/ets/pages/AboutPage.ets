@@ -11,6 +11,7 @@ const CLASHH_UPSTREAM_SOURCE = 'https://github.com/LanceC417/clashh';
 
 @Component
 export struct AboutPage {
+  @Prop pageOpacity: number = 1;
   private destinationTitle: NavigationTitleOptions = immersiveRootTitle();
   @State private scrollInsets: ScrollInsets = { top: 0, bottom: 0 };
   private readonly edgeToEdge = new EdgeToEdgeScroll((insets: ScrollInsets): void => { this.scrollInsets = insets; });
@@ -83,6 +84,7 @@ export struct AboutPage {
       .onAreaChange((_: Area, area: Area) => { this.edgeToEdge.measureSafe(area); })
     }
     .title($r('app.string.about_title'), this.destinationTitle)
+    .opacity(this.pageOpacity)
     .hideBackButton(false)
     .width('100%').height('100%').backgroundColor($r('sys.color.background_secondary'))
   }

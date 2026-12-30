@@ -2,6 +2,7 @@
 
 import { DividerMode, HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 import { EdgeToEdgeScroll, ScrollInsets } from '../common/EdgeToEdgeScroll';
+import { PAGE_FADE_MS } from '../common/PageTransition';
 import { HomePage } from './HomePage';
 import { ConfigurationPage } from './ConfigurationPage';
 import { ConnectionsPage } from './ConnectionsPage';
@@ -32,7 +33,10 @@ PersistentStorage.persistProp('ClashH.autoCheckExitIp', false);
 @Entry
 @Component
 struct Index {
-  @State currentIndex: number = 0;
+  @State currentIndex: number = TAB_HOME;
+  @State private outgoingIndex: number = -1;
+  @State private paintedIndex: number = TAB_HOME;
+  private switchEpoch: number = 0;
   @State private configDestinationVisible: boolean = false;
   @State private toolDestinationVisible: boolean = false;
   @State private dockSafeAreaExtension: number = 0;
@@ -96,7 +100,21 @@ struct Index {
   @StorageLink('ClashH.openHomeEpoch') @Watch('onOpenHome') openHomeEpoch: number = 0;
 
   private onOpenHome(): void {
-    this.currentIndex = TAB_HOME;
+    this.switchTab(TAB_HOME);
+  }
+
+  // 保留原页面实例和滚动位置。淡出页立即停止接收点击，动画结束后退出布局。
+  private switchTab(index: number): void {
+    if (index === this.currentIndex) return;
+    const epoch = ++this.switchEpoch;
+    this.outgoingIndex = this.currentIndex;
+    this.currentIndex = index;
+    this.getUIContext().animateTo({
+      duration: PAGE_FADE_MS, curve: Curve.EaseInOut,
+      onFinish: () => {
+        if (epoch === this.switchEpoch) this.outgoingIndex = -1;
+      }
+    }, () => { this.paintedIndex = index; });
   }
 
   /** 使用系统 Symbol，选中态与文字共享品牌色。 */
@@ -115,7 +133,7 @@ struct Index {
     .height(44)
     .justifyContent(FlexAlign.Center)
     .backgroundColor(Color.Transparent)
-    .onClick(() => { this.currentIndex = index; })
+    .onClick(() => { this.switchTab(index); })
     .accessibilityText(label)
     .accessibilityDescription(I18n.t('tab_switch_desc', I18n.t(labelKey)))
   }
@@ -168,7 +186,7 @@ struct Index {
     })
     .onChange((index: number) => {
       if (index !== this.currentIndex) {
-        this.currentIndex = index;
+        this.switchTab(index);
       }
     })
   }
@@ -179,25 +197,33 @@ struct Index {
         HomePage({
           active: this.currentIndex === TAB_HOME,
           dockClearance: this.dockClearance(),
-          onGoConfig: () => { this.currentIndex = TAB_CONFIG; }
+          onGoConfig: () => { this.switchTab(TAB_CONFIG); }
         })
-          .visibility(this.currentIndex === TAB_HOME ? Visibility.Visible : Visibility.None)
+          .visibility(this.currentIndex === TAB_HOME || this.outgoingIndex === TAB_HOME ? Visibility.Visible : Visibility.None)
+          .hitTestBehavior(this.currentIndex === TAB_HOME ? HitTestMode.Default : HitTestMode.None)
+          .opacity(this.paintedIndex === TAB_HOME ? 1 : 0)
         ConfigurationPage({
           active: this.currentIndex === TAB_CONFIG,
           dockClearance: this.dockClearance(),
           onDestinationVisibilityChanged: (visible: boolean) => { this.configDestinationVisible = visible; }
         })
-          .visibility(this.currentIndex === TAB_CONFIG ? Visibility.Visible : Visibility.None)
+          .visibility(this.currentIndex === TAB_CONFIG || this.outgoingIndex === TAB_CONFIG ? Visibility.Visible : Visibility.None)
+          .hitTestBehavior(this.currentIndex === TAB_CONFIG ? HitTestMode.Default : HitTestMode.None)
+          .opacity(this.paintedIndex === TAB_CONFIG ? 1 : 0)
         ConnectionsPage({
           active: this.currentIndex === TAB_CONNECTIONS,
           dockClearance: this.dockClearance()
         })
-          .visibility(this.currentIndex === TAB_CONNECTIONS ? Visibility.Visible : Visibility.None)
+          .visibility(this.currentIndex === TAB_CONNECTIONS || this.outgoingIndex === TAB_CONNECTIONS ? Visibility.Visible : Visibility.None)
+          .hitTestBehavior(this.currentIndex === TAB_CONNECTIONS ? HitTestMode.Default : HitTestMode.None)
+          .opacity(this.paintedIndex === TAB_CONNECTIONS ? 1 : 0)
         MorePage({
           dockClearance: this.dockClearance(),
           onDestinationVisibilityChanged: (visible: boolean) => { this.toolDestinationVisible = visible; }
         })
-          .visibility(this.currentIndex === TAB_TOOLS ? Visibility.Visible : Visibility.None)
+          .visibility(this.currentIndex === TAB_TOOLS || this.outgoingIndex === TAB_TOOLS ? Visibility.Visible : Visibility.None)
+          .hitTestBehavior(this.currentIndex === TAB_TOOLS ? HitTestMode.Default : HitTestMode.None)
+          .opacity(this.paintedIndex === TAB_TOOLS ? 1 : 0)
       }
       .width('100%').height('100%')
       .onAreaChange((_: Area, area: Area) => { this.dockViewport.measureSafe(area); })
@@ -211,6 +237,7 @@ struct Index {
         .width(LayoutPolicy.matchParent).height(LayoutPolicy.matchParent)
         .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
         .hitTestBehavior(HitTestMode.Transparent)
+        .transition(TransitionEffect.OPACITY.animation({ duration: PAGE_FADE_MS, curve: Curve.EaseInOut }))
         .onAreaChange((_: Area, area: Area) => { this.updateDockViewport(area); })
       }
     }

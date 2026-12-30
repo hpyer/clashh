@@ -121,6 +121,7 @@ function localizeCoreLog(payload: string): string {
 
 @Component
 export struct LogsPage {
+  @Prop pageOpacity: number = 1;
   private destinationTitle: NavigationTitleOptions = immersiveDestinationTitle();
   @State level: string = 'info';
   @State items: LogItem[] = [];
@@ -303,6 +304,7 @@ export struct LogsPage {
     .onShown(() => this.setPageShown(true))
     .onHidden(() => this.setPageShown(false))
     .title($r('app.string.logs_title'), this.destinationTitle)
+    .opacity(this.pageOpacity)
     .hideBackButton(false)
     .width('100%').height('100%').backgroundColor($r('sys.color.background_secondary'))
   }

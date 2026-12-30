@@ -7,6 +7,7 @@
 // 不再重复；流量总览归首页，本页不设流量入口。桌面卡片与后台通知由系统侧保持，
 // 本页不做占位开关，只在页脚说明状态入口。
 
+import { PageFade } from '../common/PageTransition';
 import { immersiveRootTitle, observeDestinationVisibility, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
 import { DiagnosticsPage } from './DiagnosticsPage';
 import { LogsPage } from './LogsPage';
@@ -42,6 +43,7 @@ export struct MorePage {
   private readonly edgeToEdge = new EdgeToEdgeScroll((insets: ScrollInsets): void => { this.scrollInsets = insets; });
   @Prop dockClearance: number = 0;
   private readonly rootTitle: NavigationTitleOptions = immersiveRootTitle();
+  @State private pageFade: PageFade = new PageFade();
   private pathStack: NavPathStack = new NavPathStack();
   onDestinationVisibilityChanged: (visible: boolean) => void = () => {};
 
@@ -76,6 +78,8 @@ export struct MorePage {
       this.ToolRoot()
     }
     .mode(NavigationMode.Stack)
+    .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation) =>
+      this.pageFade.create(this.getUIContext(), from, to, operation))
     .title($r('app.string.tab_more'), this.rootTitle)
     .titleMode(NavigationTitleMode.Mini)
     .hideBackButton(true)
@@ -143,19 +147,19 @@ export struct MorePage {
   @Builder
   private ToolDestination(name: string) {
     if (name === 'diagnostics') {
-      DiagnosticsPage()
+      DiagnosticsPage({ pageOpacity: this.pageFade.opacityFor(name) })
     } else if (name === 'logs') {
-      LogsPage()
+      LogsPage({ pageOpacity: this.pageFade.opacityFor(name) })
     } else if (name === 'requests') {
-      RequestsPage()
+      RequestsPage({ pageOpacity: this.pageFade.opacityFor(name) })
     } else if (name === 'resources') {
-      ResourcesPage()
+      ResourcesPage({ pageOpacity: this.pageFade.opacityFor(name) })
     } else if (name === 'settings') {
-      SettingsPage()
+      SettingsPage({ pageOpacity: this.pageFade.opacityFor(name) })
     } else if (name === 'backup') {
-      BackupPage()
+      BackupPage({ pageOpacity: this.pageFade.opacityFor(name) })
     } else if (name === 'about') {
-      AboutPage()
+      AboutPage({ pageOpacity: this.pageFade.opacityFor(name) })
     }
   }
 

@@ -119,6 +119,7 @@ const SETTINGS_COPY_KEYS: string[] = [
 
 @Component
 export struct SettingsPage {
+  @Prop pageOpacity: number = 1;
   private destinationTitle: NavigationTitleOptions = immersiveRootTitle();
   @State language: string = 'auto';
   @State private pageCopy: Record<string, string> = {};
@@ -560,6 +561,7 @@ export struct SettingsPage {
       }.width('100%').height('100%').alignItems(HorizontalAlign.Center)
     }
     .title(this.pageText('settings_page_title'), this.destinationTitle)
+    .opacity(this.pageOpacity)
     .hideBackButton(false)
     .width('100%')
     .height('100%')

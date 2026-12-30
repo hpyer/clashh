@@ -7,6 +7,7 @@ import { I18n } from 'proxy_core';
 
 @Component
 export struct ResourcesPage {
+  @Prop pageOpacity: number = 1;
   private destinationTitle: NavigationTitleOptions = immersiveDestinationTitle();
   @State geoIp: string = '';
   @State geoSite: string = '';
@@ -106,6 +107,7 @@ export struct ResourcesPage {
         .constraintSize({ maxWidth: 840 }).scrollBar(BarState.Off)
     }
     .title($r('app.string.resources_title'), this.destinationTitle)
+    .opacity(this.pageOpacity)
     .hideBackButton(false)
     .width('100%').height('100%').backgroundColor($r('sys.color.background_secondary'))
   }

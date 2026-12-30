@@ -8,6 +8,7 @@ import { BackupService, BackupDocument } from '../service/BackupService';
 
 @Component
 export struct BackupPage {
+  @Prop pageOpacity: number = 1;
   @State private password: string = '';
   @State private confirmation: string = '';
   @State private busy: boolean = false;
@@ -242,6 +243,7 @@ export struct BackupPage {
     .title(this.flow === 'export' ? $r('app.string.backup_export') :
       this.flow === 'restore' ? $r('app.string.backup_restore_section') : $r('app.string.backup_title'), this.titleOptions)
     .onBackPressed(() => this.handleBack())
+    .opacity(this.pageOpacity)
     .hideBackButton(false).width('100%').height('100%')
     .backgroundColor($r('sys.color.background_secondary'))
   }

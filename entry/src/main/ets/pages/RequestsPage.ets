@@ -14,6 +14,7 @@ import { REQUEST_HISTORY_KERNEL_LIMIT, RequestHistoryStore } from '../viewmodel/
 
 @Component
 export struct RequestsPage {
+  @Prop pageOpacity: number = 1;
   private destinationTitle: NavigationTitleOptions = immersiveDestinationTitle();
   private client: ClashClient = ClashClient.getInstance();
   private store: RequestHistoryStore = new RequestHistoryStore();
@@ -203,6 +204,7 @@ export struct RequestsPage {
       .constraintSize({ maxWidth: 960 })
     }
     .title($r('app.string.requests_title'), this.destinationTitle)
+    .opacity(this.pageOpacity)
     .hideBackButton(false)
     .width('100%').height('100%').backgroundColor($r('sys.color.background_secondary'))
   }
