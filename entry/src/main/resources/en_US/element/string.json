@@ -2201,14 +2201,6 @@
       "value": "Check the profile and system VPN permission, then try again."
     },
     {
-      "name": "experience_start_title",
-      "value": "Get started"
-    },
-    {
-      "name": "experience_start_steps",
-      "value": "Import and enable your own profile, then return here to connect and allow the system VPN. ClashH does not provide subscriptions."
-    },
-    {
       "name": "experience_settings_hint",
       "value": "The defaults suit most users. Change DNS or the mixed port only if needed. Mainland China direct routing applies only in Rule mode."
     },

@@ -2201,14 +2201,6 @@
       "value": "请检查配置和系统 VPN 授权，再重试连接。"
     },
     {
-      "name": "experience_start_title",
-      "value": "开始使用"
-    },
-    {
-      "name": "experience_start_steps",
-      "value": "先导入并启用你的配置，再回首页连接并允许系统 VPN。ClashH 不提供订阅。"
-    },
-    {
       "name": "experience_settings_hint",
       "value": "默认设置适合大多数人。仅在需要时调整 DNS 与混合端口；国内直连只在规则模式生效。"
     },

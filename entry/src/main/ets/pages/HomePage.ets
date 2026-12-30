@@ -743,24 +743,6 @@ export struct HomePage {
         width: this.state.connected ? 1 : 0,
         color: this.state.connected ? '#331B8A5A' : Color.Transparent
       })
-
-      if (this.needsConfig() && !this.state.connecting && !this.reconnecting) {
-        Column({ space: 6 }) {
-          Text($r('app.string.experience_start_title'))
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_primary'))
-          Text($r('app.string.experience_start_steps'))
-            .fontSize(13)
-            .fontColor($r('sys.color.font_secondary'))
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding(16)
-        .backgroundColor($r('sys.color.comp_background_primary'))
-        .borderRadius(16)
-      }
-
     }.width('100%')
   }
 }
