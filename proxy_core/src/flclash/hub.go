@@ -235,9 +235,13 @@ func GetVpnOptions() string {
 // handleGetProxies：获取代理列表（JSON，包含 proxy-providers 中的真实节点）
 func handleGetProxies() string {
 	// adapter.Proxy 自带 MarshalJSON，可完整输出代理组的 now/all、节点历史与能力信息。
+	proxies, providers := tunnel.Proxies(), tunnel.Providers()
+	ambiguous, scoped := proxyIdentitySnapshot(proxies, providers)
 	data, _ := json.Marshal(map[string]any{
-		"proxies": allProxiesWithProviders(tunnel.Proxies(), tunnel.Providers()),
-		"mode":    tunnel.Mode().String(),
+		"proxies":             allProxiesWithProviders(proxies, providers),
+		"mode":                tunnel.Mode().String(),
+		"ambiguousProxyNames": ambiguous,
+		"scopedProxies":       scoped,
 	})
 	return string(data)
 }
@@ -284,9 +288,9 @@ func handleAsyncTestDelay(data string, fn func(string)) {
 		fn(detailedProbeResult(-1, "invalid", 0))
 		return
 	}
-	proxy := lookupProxy(tunnel.Proxies(), tunnel.Providers(), params.ProxyName)
+	proxy, reason := lookupProxyForGroup(tunnel.Proxies(), tunnel.Providers(), params.GroupName, params.ProxyName)
 	if proxy == nil {
-		fn(detailedProbeResult(-1, "missing", 0))
+		fn(detailedProbeResult(-1, reason, 0))
 		return
 	}
 	url := params.TestUrl
@@ -358,18 +362,18 @@ func handleCloseConnection(connectionId string) bool {
 // 供应商（订阅）
 // ---------------------------------------------------------------------------
 
-// handleGetExternalProviders：获取全部供应商
+// handleGetExternalProviders：获取全部外部代理供应商（已过滤内置 Compatible 并按名称排序）
 func handleGetExternalProviders() string {
-	providers := getExternalProvidersRaw()
-	result := make([]*ExternalProvider, 0, len(providers))
-	for _, p := range providers {
-		item, err := toExternalProvider(p)
-		if err == nil {
-			result = append(result, item)
-		}
-	}
+	result := collectExternalProviders(getExternalProvidersRaw())
 	data, _ := json.Marshal(result)
 	return string(data)
+}
+
+// handleUpdateExternalProvider：异步刷新指定外部供应商（成功返回空串，失败返回脱敏错误文本）
+func handleUpdateExternalProvider(name string, fn func(string)) {
+	go func() {
+		fn(refreshExternalProvider(getExternalProvidersRaw(), name))
+	}()
 }
 
 // ---------------------------------------------------------------------------

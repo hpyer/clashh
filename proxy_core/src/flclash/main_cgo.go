@@ -263,6 +263,24 @@ func getExternalProviders(env js.Env, this js.Value, args []js.Value) any {
 	return handleGetExternalProviders()
 }
 
+// updateExternalProvider：异步刷新指定外部供应商（成功返回空串，失败返回脱敏错误文本）
+func updateExternalProvider(env js.Env, this js.Value, args []js.Value) any {
+	promise := env.NewPromise()
+	if len(args) < 1 {
+		promise.Resolve("provider name required")
+		return promise
+	}
+	name, _ := napi.GetValueStringUtf8(env.Env, args[0].Value)
+	if !validNativeID(name) {
+		promise.Resolve("invalid provider name")
+		return promise
+	}
+	handleUpdateExternalProvider(name, func(errMsg string) {
+		promise.Resolve(errMsg)
+	})
+	return promise
+}
+
 // getVpnOptions：获取 VPN 选项
 func getVpnOptions(env js.Env, this js.Value, args []js.Value) any {
 	return GetVpnOptions()
@@ -443,6 +461,7 @@ func init() {
 	entry.Export("closeConnections", js.AsCallback(closeConnections))
 	entry.Export("closeConnection", js.AsCallback(closeConnection))
 	entry.Export("getExternalProviders", js.AsCallback(getExternalProviders))
+	entry.Export("updateExternalProvider", js.AsCallback(updateExternalProvider))
 	entry.Export("getVpnOptions", js.AsCallback(getVpnOptions))
 	entry.Export("getVersion", js.AsCallback(getVersion))
 	entry.Export("getMemory", js.AsCallback(getMemory))

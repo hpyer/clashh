@@ -32,6 +32,7 @@ type ChangeProxyParams struct {
 
 // TestDelayParams：单节点测速参数
 type TestDelayParams struct {
+	GroupName string `json:"group-name,omitempty"`
 	ProxyName string `json:"proxy-name"`
 	Timeout   int64  `json:"timeout"`
 	TestUrl   string `json:"test-url"`
@@ -49,31 +50,6 @@ type Message struct {
 	Type    string `json:"type"`
 	Payload string `json:"payload"`
 }
-
-// ExternalProvider：外部供应商（订阅）
-type ExternalProvider struct {
-	Name             string            `json:"name"`
-	Type             string            `json:"type"`
-	Proxies          []string          `json:"proxies"`
-	VehicleType      string            `json:"vehicleType"`
-	UpdatedAt        string            `json:"updatedAt"`
-	SubscriptionInfo *SubscriptionInfo `json:"subscriptionInfo,omitempty"`
-}
-
-// SubscriptionInfo：订阅用户信息
-type SubscriptionInfo struct {
-	Upload   int64 `json:"upload"`
-	Download int64 `json:"download"`
-	Total    int64 `json:"total"`
-	Expire   int64 `json:"expire"`
-}
-
-// ExternalProviders：供应商列表（支持排序）
-type ExternalProviders []ExternalProvider
-
-func (a ExternalProviders) Len() int           { return len(a) }
-func (a ExternalProviders) Less(i, j int) bool { return a[i].Name < a[j].Name }
-func (a ExternalProviders) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
 
 // DelayHistory：延迟历史（来自 mihomo）
 type DelayHistory struct {

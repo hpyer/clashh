@@ -53,6 +53,7 @@ const getConnections: () => string = Native.getConnections;
 const closeConnections: () => boolean = Native.closeConnections;
 const closeConnection: (connectionId: string) => boolean = Native.closeConnection;
 const getExternalProviders: () => string = Native.getExternalProviders;
+const updateExternalProvider: ((name: string) => Promise<string>) | undefined = Native.updateExternalProvider;
 const getVpnOptions: () => string = Native.getVpnOptions;
 const getVersion: () => string = Native.getVersion;
 const getMemory: () => Promise<string> = Native.getMemory;
@@ -74,6 +75,7 @@ interface ChangeProxyRequest {
 }
 
 interface DelayRequest {
+  'group-name'?: string;
   'proxy-name': string;
   timeout: number;
   'test-url': string;
@@ -539,6 +541,17 @@ class ClashVpnServiceImpl extends ClashVpnService {
         return this.queryProxyGroups();
       case RpcMethod.QueryProviders:
         return getExternalProviders();
+      case RpcMethod.UpdateProvider: {
+        const providerName = this.stringParam(request, 0, I18n.t('rpc_param_proxy'));
+        if (typeof updateExternalProvider !== 'function') {
+          throw new Error('updateExternalProvider unavailable');
+        }
+        const updateResult: string = await updateExternalProvider(providerName);
+        if (updateResult.length > 0) {
+          throw new Error(updateResult);
+        }
+        return '{"status":"ok"}';
+      }
       case RpcMethod.ChangeProxy:
         const changeResult: string = await changeProxy(JSON.stringify({
           'group-name': this.stringParam(request, 0, I18n.t('rpc_param_group')),
@@ -550,8 +563,12 @@ class ClashVpnServiceImpl extends ClashVpnService {
           throw new Error(changeResult);
         }
         return '{"status":"ok"}';
-      case RpcMethod.HealthCheck:
-        return this.testDelay(this.stringParam(request, 0, I18n.t('rpc_param_proxy')));
+      case RpcMethod.HealthCheck: {
+        const groupName = request.params.length > 1 && typeof request.params[1] === 'string'
+          ? request.params[1] as string
+          : '';
+        return this.testDelay(this.stringParam(request, 0, I18n.t('rpc_param_proxy')), groupName);
+      }
       case RpcMethod.HealthCheckBatch:
         return this.testDelayBatch(request);
       case RpcMethod.QueryConnections:
@@ -1116,16 +1133,24 @@ class ClashVpnServiceImpl extends ClashVpnService {
     }
   }
 
-  private async testDelay(proxyName: string): Promise<string> {
-    const raw = await asyncTestDelay(JSON.stringify({
-      'proxy-name': proxyName,
-      timeout: 5000,
-      'test-url': DEFAULT_TEST_URL
-    } as DelayRequest));
+  private async testDelay(proxyName: string, groupName: string = ''): Promise<string> {
+    const payload: DelayRequest = groupName.length > 0
+      ? {
+          'group-name': groupName,
+          'proxy-name': proxyName,
+          timeout: 5000,
+          'test-url': DEFAULT_TEST_URL
+        }
+      : {
+          'proxy-name': proxyName,
+          timeout: 5000,
+          'test-url': DEFAULT_TEST_URL
+        };
+    const raw = await asyncTestDelay(JSON.stringify(payload));
     try {
       const result = JSON.parse(raw) as Record<string, Object>;
       const reported = result['failure'];
-      const categories: string[] = ['ok', 'timeout', 'dns', 'tls', 'dial', 'eof', 'other', 'cancelled', 'invalid', 'missing'];
+      const categories: string[] = ['ok', 'timeout', 'dns', 'tls', 'dial', 'eof', 'other', 'cancelled', 'invalid', 'missing', 'ambiguous'];
       const category = typeof reported === 'string' && categories.includes(reported) ? reported : 'legacy';
       const elapsed = typeof result['elapsedMs'] === 'number' ? result['elapsedMs'] as number : -1;
       const stage = result['phase'];

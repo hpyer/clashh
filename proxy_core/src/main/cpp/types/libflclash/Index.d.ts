@@ -77,6 +77,9 @@ export const closeConnection: (connectionId: string) => boolean;
 /** 获取外部供应商列表 JSON */
 export const getExternalProviders: () => string;
 
+/** 刷新指定外部供应商，成功返回空串，失败返回脱敏错误文本 */
+export const updateExternalProvider: (name: string) => Promise<string>;
+
 /** 更新系统 DNS */
 export const updateDns: (dnsList: string) => Promise<void>;
 

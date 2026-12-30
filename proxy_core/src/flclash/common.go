@@ -60,38 +60,8 @@ func getExternalProvidersRaw() map[string]P.ProxyProvider {
 }
 
 // toExternalProvider：转换为对外供应商结构
-// 注：ProxyProvider 接口不含 UpdatedAt/SubscriptionInfo，
-// 需要时通过类型断言获取（详见 mihomo providerForApi）
 func toExternalProvider(p P.ProxyProvider) (*ExternalProvider, error) {
-	proxies := []string{}
-	for _, proxy := range p.Proxies() {
-		proxies = append(proxies, proxy.Name())
-	}
-
-	// 供应商类型（ProxyProvider 只有 Proxy 类型）
-	providerType := "proxy"
-	if p.Type() == P.Rule {
-		providerType = "rule"
-	}
-
-	vehicleType := ""
-	switch p.VehicleType() {
-	case P.File:
-		vehicleType = "File"
-	case P.HTTP:
-		vehicleType = "HTTP"
-	case P.Compatible:
-		vehicleType = "Compatible"
-	case P.Inline:
-		vehicleType = "Inline"
-	}
-
-	return &ExternalProvider{
-		Name:        p.Name(),
-		Proxies:     proxies,
-		Type:        providerType,
-		VehicleType: vehicleType,
-	}, nil
+	return toExternalProviderInfo(p), nil
 }
 
 // 配置与生命周期状态：
