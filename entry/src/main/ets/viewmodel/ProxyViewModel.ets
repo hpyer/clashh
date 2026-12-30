@@ -25,6 +25,8 @@ interface ProxiesResponse {
   proxies?: Record<string, Proxy>;
   mode?: string;
   matchTarget?: string;
+  ambiguousProxyNames?: string[];
+  scopedProxies?: Record<string, Record<string, Proxy>>;
 }
 
 /** 延迟测速响应（内核返回 {"name":..,"value":..} 或 {"delay":..}，单位毫秒） */
@@ -59,11 +61,39 @@ export const REQUEST_HISTORY_PAGE_SIZE: number = 100;
 export const KERNEL_DELAY_TIMEOUT_MS: number = 5000;
 /** 内核批量测速每轮节点数：兼容既有常量导出。 */
 export const KERNEL_DELAY_BATCH_SIZE: number = 8;
-/** 客户端批量测速最大并发数：滑动窗口并发池 + LocalSocket 串行发送，兼顾速度与稳定性。 */
-export const DELAY_TEST_CONCURRENCY: number = 10;
+/** 所有页面共享的并发测速槽位上限（无排队 RPC 计时器，避免排队期间误超时）。 */
+export const DELAY_PROBE_CONCURRENCY: number = 6;
+/** 客户端批量测速最大并发数：与共享测速槽位保持一致，兼容既有常量导出。 */
+export const DELAY_TEST_CONCURRENCY: number = DELAY_PROBE_CONCURRENCY;
 /** 自动探测并发数：启动/切换配置后使用更温和的并发，避免与冷启动 DNS/TLS 抢占导致误超时。 */
 export const AUTO_PROBE_CONCURRENCY: number = 4;
 const DELAY_PROBE_ERROR: number = -2;
+
+class DelayProbeSlots {
+  private active: number = 0;
+  private waiters: Array<() => void> = [];
+
+  async acquire(): Promise<void> {
+    if (this.active < DELAY_PROBE_CONCURRENCY) {
+      this.active++;
+      return;
+    }
+    await new Promise<void>((resolve: () => void) => { this.waiters.push(resolve); });
+  }
+
+  release(): void {
+    const next = this.waiters.shift();
+    if (next !== undefined) next();
+    else this.active--;
+  }
+}
+
+const delayProbeSlots: DelayProbeSlots = new DelayProbeSlots();
+
+/** 按代理组区分节点测速归属键：不同供应商出现同名节点时，测速结果和加载态按组隔离。 */
+export function delayScopeKey(name: string, groupName: string = ''): string {
+  return groupName.length > 0 ? groupName + '\0' + name : name;
+}
 /** 批量测速期间 UI 刷新合并间隔（ms）：避免每秒数十次全列表 diff 抢占 UI 线程。 */
 const DELAY_NOTIFY_THROTTLE_MS: number = 150;
 const BUILTIN_POLICY_NAMES: string[] = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'];
@@ -419,23 +449,29 @@ export class DelayTestBook {
    */
   finish(key: string, token: number, delay: number): boolean {
     const pending = this.tokenOf(this.pendingToken[key]);
-    if (pending > token) {
+    if (pending !== token || token <= 0) {
       return false;
     }
-    if (pending === token) {
-      this.pendingToken[key] = 0;
-    }
+    this.pendingToken[key] = 0;
     const applied = this.tokenOf(this.appliedToken[key]);
     if (applied >= token) {
       return false;
     }
     this.appliedToken[key] = token;
-    this.lastValues[key] = delay > 0 ? delay : -1;
+    this.lastValues[key] = delay > 0 || delay === DELAY_PROBE_ERROR ? delay : -1;
     return true;
   }
 
   lastValue(key: string): number {
     return typeof this.lastValues[key] === 'number' ? this.lastValues[key] : -1;
+  }
+
+  isPending(key: string, token: number): boolean {
+    return token > 0 && this.tokenOf(this.pendingToken[key]) === token;
+  }
+
+  cancelPending(): void {
+    this.pendingToken = {};
   }
 
   reset(): void {
@@ -856,10 +892,11 @@ export class ProxyViewModel {
         // 配置切换后旧配置的节点/测速结果全部失效，避免显示上一份配置的旧值。
         this.delays = {};
         this.delayAt = {};
+        this.ambiguousProxyNames = new Set();
+        this.scopedProxies = {};
+        this.cancelDelayTests();
         this.delayBook.reset();
         this.syncTesting();
-        this.testingGroup = '';
-        this.testingAll = false;
         this.groups = [];
         this.proxies = {};
         this.expanded.clear();
@@ -1011,6 +1048,40 @@ export class ProxyViewModel {
   }
 
   private delayGroupRun: number = 0;
+  private ambiguousProxyNames: Set<string> = new Set();
+  private scopedProxies: Record<string, Record<string, Proxy>> = {};
+  private probeTasks: Map<string, Promise<number>> = new Map();
+  private probeClientPromise: Promise<ClashClient> | null = null;
+  private activeGroupMembers: Map<string, Set<string>> = new Map();
+  /** 正在测速中的代理组集合（多组可同时入队，成员被完全覆盖的组同步展示进度）。 */
+  testingGroups: Set<string> = new Set();
+  /** 一键测速全部可见代理组 */
+  testingAll: boolean = false;
+
+  /** 兼容旧访问路径：返回当前首个测速中的代理组名。 */
+  get testingGroup(): string {
+    const first = this.testingGroups.values().next();
+    return first.done ? '' : first.value;
+  }
+
+  /** 仅隔离内核确认是不同对象的同名项；同一真实节点跨组引用共享结果。 */
+  private storageKeyFor(name: string, groupName: string = ''): string {
+    return groupName.length > 0 && this.ambiguousProxyNames.has(name) ? delayScopeKey(name, groupName) : name;
+  }
+
+  /** 解析测速目标：同名歧义节点直接按组定位，其余节点沿子代理组解析最终真实出口。 */
+  private resolveScopedTarget(name: string, groupName: string = ''): string {
+    if (groupName.length > 0 && this.ambiguousProxyNames.has(name)) {
+      return name;
+    }
+    return resolveDelayTarget(name, this.proxies);
+  }
+
+  private recordDelayResult(name: string, groupName: string, delay: number, now: number): void {
+    const key = this.storageKeyFor(name, groupName);
+    this.delays[key] = delay;
+    this.delayAt[key] = now;
+  }
 
   /**
    * 离线缓存列表可能存活于预热内核已释放之后；显式测速时按需重新拉起预览内核（不建 TUN）。
@@ -1037,85 +1108,162 @@ export class ProxyViewModel {
     }
   }
 
-  /**
-   * 单节点测速（URL 延迟，不是健康检查）：区分节点超时(-1)与 RPC/探测故障(-2)，
-   * 离线时按需唤醒预览内核，且只有最新一次测速的返回才会写入 delays。
-   */
-  async testDelay(name: string): Promise<number> {
-    const target = resolveDelayTarget(name, this.proxies);
-    if (target.length === 0) {
-      return -1;
+  private async probeOne(name: string, token: number, client: ClashClient, groupName: string = ''): Promise<number> {
+    const key = this.storageKeyFor(name, groupName);
+    await delayProbeSlots.acquire();
+    let delay: number = DELAY_PROBE_ERROR;
+    try {
+      if (!this.delayBook.isPending(key, token)) return -1;
+      if (this.client === client) {
+        const params: (string | number | boolean)[] = groupName.length > 0 ? [name, groupName] : [name];
+        const raw = await client.request(RpcMethod.HealthCheck, params, singleDelayProbeTimeoutMs());
+        delay = this.client === client ? readProbeDelay(raw) : DELAY_PROBE_ERROR;
+      }
+    } catch (e) {
+      console.warn('[ProxyViewModel] 测速失败(' + name + '): ' + (e as Error).message);
+    } finally {
+      delayProbeSlots.release();
     }
-    const token = this.delayBook.begin(target);
+    if (this.delayBook.finish(key, token, delay)) {
+      this.recordDelayResult(name, groupName, delay, Date.now());
+      this.syncTesting();
+      this.scheduleDelayNotify();
+      return delay;
+    }
+    return this.localDelayOf(key);
+  }
+
+  /** 同步注册在途任务，后续重叠代理组直接复用同一个 Promise，不重复测速。 */
+  private enqueueProbe(name: string, groupName: string, run: number): Promise<number> {
+    const key = this.storageKeyFor(name, groupName);
+    const existing = this.probeTasks.get(key);
+    if (existing !== undefined) return existing;
+    const token = this.delayBook.begin(key);
+    let preparation: Promise<ClashClient> | null = null;
+    if (this.context !== null) {
+      if (this.probeClientPromise === null) {
+        this.probeClientPromise = this.prepareProbeClient(run);
+      }
+      preparation = this.probeClientPromise;
+    }
+    const task = this.executeQueuedProbe(name, groupName, key, token, run, preparation);
+    this.probeTasks.set(key, task);
+    return task;
+  }
+
+  private async executeQueuedProbe(name: string, groupName: string, key: string, token: number,
+    run: number, preparation: Promise<ClashClient> | null): Promise<number> {
+    try {
+      const client = preparation !== null ? await preparation : this.client;
+      if (run !== this.delayGroupRun || !this.delayBook.isPending(key, token)) return -1;
+      return await this.probeOne(name, token, client, groupName);
+    } catch (_) {
+      if (this.delayBook.finish(key, token, DELAY_PROBE_ERROR)) {
+        this.recordDelayResult(name, groupName, DELAY_PROBE_ERROR, Date.now());
+        this.syncTesting();
+        this.scheduleDelayNotify();
+      }
+      return this.localDelayOf(key);
+    } finally {
+      if (run === this.delayGroupRun) {
+        this.probeTasks.delete(key);
+        if (this.probeTasks.size === 0) this.probeClientPromise = null;
+      }
+    }
+  }
+
+  private async refreshAfterProbes(run: number): Promise<void> {
+    this.flushDelayNotify();
+    try {
+      if (run === this.delayGroupRun && this.probeTasks.size === 0) {
+        await this.queryGroups();
+      }
+    } catch (error) {
+      console.warn('[ProxyViewModel] 测速后刷新失败: ' + (error as Error).message);
+    }
+    if (run === this.delayGroupRun) this.notify();
+  }
+
+  /**
+   * 单节点测速（URL 延迟，不是健康检查）：与分组测速共享同一去重队列与 6 路并发槽位，
+   * 支持传入 groupName 消歧不同供应商中的同名节点。
+   */
+  async testDelay(name: string, groupName: string = ''): Promise<number> {
+    const target = this.resolveScopedTarget(name, groupName);
+    if (target.length === 0) return -1;
+    const key = this.storageKeyFor(target, groupName);
+    const existing = this.probeTasks.get(key);
+    if (existing !== undefined) return existing;
     const run = this.delayGroupRun;
     const guarded = this.context !== null;
     if (guarded) beginDelayProbeUse();
-    this.syncTesting();
-    this.notify();
-    let delay = DELAY_PROBE_ERROR;
-    let client = this.client;
     try {
-      client = await this.prepareProbeClient(run);
-      const raw = await client.request(RpcMethod.HealthCheck, [target], singleDelayProbeTimeoutMs());
-      delay = readProbeDelay(raw);
-    } catch (e) {
-      console.warn('[ProxyViewModel] 测速失败: ' + (e as Error).message);
-      delay = DELAY_PROBE_ERROR;
+      const task = this.enqueueProbe(target, groupName, run);
+      this.syncTesting();
+      this.notify();
+      const result = await task;
+      await this.refreshAfterProbes(run);
+      return result;
     } finally {
       if (guarded) endDelayProbeUse();
     }
-    const applied = run === this.delayGroupRun && this.delayBook.finish(target, token, delay);
-    if (applied) {
-      this.delays[target] = delay;
-      this.delayAt[target] = Date.now();
-    }
-    this.syncTesting();
-    // 先落地结果与 loading 状态，再去对齐内核 history。
-    // history 由内核测速协程写入，查得太早会拿到空数据，界面就停在 “--”。
-    this.notify();
-    if (run === this.delayGroupRun && client === this.client) {
-      try {
-        await this.queryGroups();
-      } catch (error) {
-        console.warn('[ProxyViewModel] 测速后刷新失败: ' + (error as Error).message);
-      }
-      this.notify();
-    }
-    return applied ? delay : this.localDelayOf(target);
   }
 
-  /** 批量测速（组内全部节点） */
-  testingGroup: string = '';
-  /** 一键测速全部可见代理组 */
-  testingAll: boolean = false;
-
+  /** 批量测速（组内全部节点）：支持多组同时入队，重叠真实节点复用同一测速任务或同批结果。 */
   async testGroup(group: ProxyGroup): Promise<void> {
-    // 进入测速状态，界面把按钮换成转圈；重复点击被忽略。
-    if (this.testingGroup.length > 0 || this.testingAll) return;
-    const names = collectGroupDelayTargets(group, this.proxies);
-    if (names.length === 0) return;
-    const run = ++this.delayGroupRun;
-    this.testingGroup = group.name;
-    await this.runBatchDelay(names, run);
-    if (run !== this.delayGroupRun) return;
-    this.testingGroup = '';
-    this.notify();
-    try {
-      await this.queryGroups();
-    } catch (error) {
-      console.warn('[ProxyViewModel] 批量测速后刷新失败: ' + (error as Error).message);
+    if (this.testingGroups.has(group.name) || this.activeGroupMembers.has(group.name) || this.testingAll) return;
+    const targets: string[] = [];
+    const keys: Set<string> = new Set();
+    for (let i = 0; i < group.all.length; i++) {
+      const target = this.resolveScopedTarget(group.all[i], group.name);
+      if (target.length === 0) continue;
+      const key = this.storageKeyFor(target, group.name);
+      if (!keys.has(key)) {
+        targets.push(target);
+        keys.add(key);
+      }
     }
-    this.notify();
+    if (targets.length === 0) return;
+    const run = this.delayGroupRun;
+    const guarded = this.context !== null;
+    if (guarded) beginDelayProbeUse();
+    // 正在运行的同批组已覆盖的成员直接复用结果；若组内全部节点已完成测速则允许重测。
+    const covered: Set<string> = new Set();
+    this.activeGroupMembers.forEach((members: Set<string>) => {
+      members.forEach((key: string) => covered.add(key));
+    });
+    const reuseCovered = Array.from(keys).some((key: string) => !covered.has(key) || this.delayBook.isTesting(key));
+    this.activeGroupMembers.set(group.name, keys);
+    try {
+      const tasks: Promise<number>[] = [];
+      for (let i = 0; i < targets.length; i++) {
+        const target = targets[i];
+        const key = this.storageKeyFor(target, group.name);
+        if (reuseCovered && covered.has(key) && !this.probeTasks.has(key)) continue;
+        tasks.push(this.enqueueProbe(target, group.name, run));
+      }
+      this.syncTesting();
+      this.notify();
+      await Promise.all(tasks);
+    } finally {
+      if (run === this.delayGroupRun) {
+        this.activeGroupMembers.delete(group.name);
+        this.syncTesting();
+        this.notify();
+        await this.refreshAfterProbes(run);
+      }
+      if (guarded) endDelayProbeUse();
+    }
   }
 
   /** 轻量探测指定节点列表（用于首页自动测出各可见代理组当前出口的延迟，不阻塞手动测速）。 */
   async testNodes(names: string[]): Promise<void> {
-    if (names.length === 0 || this.testingGroup.length > 0 || this.testingAll) return;
+    if (names.length === 0 || this.testingGroups.size > 0 || this.testingAll) return;
     const unique: string[] = [];
     const seen = new Set<string>();
     for (let i = 0; i < names.length; i++) {
       const target = resolveDelayTarget(names[i], this.proxies);
-      if (target.length > 0 && !seen.has(target)) {
+      if (target.length > 0 && !this.ambiguousProxyNames.has(target) && !seen.has(target)) {
         seen.add(target);
         unique.push(target);
       }
@@ -1123,114 +1271,77 @@ export class ProxyViewModel {
     if (unique.length === 0) return;
     const startProfile = this.profileUid;
     const run = this.delayGroupRun;
-    await this.runBatchDelay(unique, run, AUTO_PROBE_CONCURRENCY);
-    if (run !== this.delayGroupRun || this.profileUid !== startProfile) return;
-    // 冷启动或切换配置后首次探测常因 DNS/TLS 未预热出现短暂超时；对超时节点静默补测一次。
-    const timedOut = unique.filter((name: string) => this.delays[name] === -1);
-    if (timedOut.length > 0 && this.testingGroup.length === 0 && !this.testingAll) {
-      await new Promise<void>((resolve: () => void) => setTimeout(resolve, 600));
-      if (run === this.delayGroupRun && this.profileUid === startProfile &&
-        this.testingGroup.length === 0 && !this.testingAll) {
-        await this.runBatchDelay(timedOut, run, AUTO_PROBE_CONCURRENCY);
-      }
-    }
-    if (run !== this.delayGroupRun || this.profileUid !== startProfile) return;
-    this.notify();
-    try {
-      await this.queryGroups();
-    } catch (error) {
-      console.warn('[ProxyViewModel] 自动探测后刷新失败: ' + (error as Error).message);
-    }
-    this.notify();
-  }
-
-  /** 一键测速全部可见代理组（递归展开子组并去重，只测真实节点）。 */
-  async testAllGroups(groups: ProxyGroup[]): Promise<void> {
-    if (this.testingGroup.length > 0 || this.testingAll) return;
-    const names = collectAllDelayTargets(groups, this.proxies);
-    if (names.length === 0) return;
-    const run = ++this.delayGroupRun;
-    this.testingAll = true;
-    await this.runBatchDelay(names, run);
-    if (run !== this.delayGroupRun) return;
-    this.testingAll = false;
-    this.notify();
-    try {
-      await this.queryGroups();
-    } catch (error) {
-      console.warn('[ProxyViewModel] 全部测速后刷新失败: ' + (error as Error).message);
-    }
-    this.notify();
-  }
-
-  /**
-   * 滑动窗口并发池测速（固定低并发 + 单节点独立 RPC）：
-   * - 限制并发度，避免同时建连/DNS/出站 socket 保护拥塞导致大量误超时；
-   * - 离线测速按需拉起预览内核，并通过 delayProbeUsers 延后空闲释放；
-   * - 快节点测完立刻释放槽位并刷新 UI，消除队头阻塞，真正做到边测边显示；
-   * - 单节点失败只落该节点故障/超时，绝不因整批 RPC 超时而把全组覆写成超时；
-   * - 页面离开或配置切换时可中止尚未发出的待测任务。
-   */
-  private async runBatchDelay(names: string[], run: number, maxConcurrency: number = DELAY_TEST_CONCURRENCY): Promise<void> {
-    if (names.length === 0) return;
-    const startProfile = this.profileUid;
-    const token = this.delayBook.beginMany(names);
     const guarded = this.context !== null;
     if (guarded) beginDelayProbeUse();
-    this.syncTesting();
-    this.notify();
-    const timeout = singleDelayProbeTimeoutMs();
-    const concurrency = Math.min(maxConcurrency, names.length);
-    let cursor = 0;
-    let client = this.client;
     try {
-      client = await this.prepareProbeClient(run);
-      const worker = async (): Promise<void> => {
-        while (cursor < names.length) {
-          if (this.profileUid !== startProfile || run !== this.delayGroupRun || client !== this.client) {
-            return;
-          }
-          const index = cursor++;
-          const name = names[index];
-          let delay = DELAY_PROBE_ERROR;
-          try {
-            const raw = await client.request(RpcMethod.HealthCheck, [name], timeout);
-            delay = readProbeDelay(raw);
-          } catch (e) {
-            console.warn('[ProxyViewModel] 节点测速失败(' + name + '): ' + (e as Error).message);
-            delay = DELAY_PROBE_ERROR;
-          }
-          if (this.profileUid !== startProfile || run !== this.delayGroupRun) {
-            return;
-          }
-          if (this.delayBook.finish(name, token, delay)) {
-            this.delays[name] = delay;
-            this.delayAt[name] = Date.now();
+      const tasks: Promise<number>[] = [];
+      for (let i = 0; i < unique.length; i++) {
+        tasks.push(this.enqueueProbe(unique[i], '', run));
+      }
+      this.syncTesting();
+      this.notify();
+      await Promise.all(tasks);
+      if (run !== this.delayGroupRun || this.profileUid !== startProfile) return;
+      // 冷启动或切换配置后首次探测常因 DNS/TLS 未预热出现短暂超时；对超时节点静默补测一次。
+      const timedOut = unique.filter((name: string) => this.delays[name] === -1);
+      if (timedOut.length > 0 && this.testingGroups.size === 0 && !this.testingAll) {
+        await new Promise<void>((resolve: () => void) => setTimeout(resolve, 600));
+        if (run === this.delayGroupRun && this.profileUid === startProfile &&
+          this.testingGroups.size === 0 && !this.testingAll) {
+          const retryTasks: Promise<number>[] = [];
+          for (let i = 0; i < timedOut.length; i++) {
+            retryTasks.push(this.enqueueProbe(timedOut[i], '', run));
           }
           this.syncTesting();
-          this.scheduleDelayNotify();
+          this.notify();
+          await Promise.all(retryTasks);
         }
-      };
-      const workers: Promise<void>[] = [];
-      for (let i = 0; i < concurrency; i++) {
-        workers.push(worker());
       }
-      await Promise.all(workers);
-    } catch (e) {
-      console.warn('[ProxyViewModel] 批量测速启动失败: ' + (e as Error).message);
+      if (run !== this.delayGroupRun || this.profileUid !== startProfile) return;
+      await this.refreshAfterProbes(run);
     } finally {
       if (guarded) endDelayProbeUse();
-      if (run === this.delayGroupRun && this.profileUid === startProfile) {
-        for (let i = 0; i < names.length; i++) {
-          const name = names[i];
-          if (this.delayBook.finish(name, token, DELAY_PROBE_ERROR)) {
-            this.delays[name] = DELAY_PROBE_ERROR;
-            this.delayAt[name] = Date.now();
-          }
+    }
+  }
+
+  /** 一键测速全部可见代理组（展开各组真实节点，兼容同名消歧并共享并发队列）。 */
+  async testAllGroups(groups: ProxyGroup[]): Promise<void> {
+    if (this.testingGroups.size > 0 || this.testingAll) return;
+    const items: Array<[string, string]> = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
+      for (let j = 0; j < group.all.length; j++) {
+        const target = this.resolveScopedTarget(group.all[j], group.name);
+        if (target.length === 0) continue;
+        const key = this.storageKeyFor(target, group.name);
+        if (!seen.has(key)) {
+          seen.add(key);
+          items.push([target, group.name]);
         }
       }
-      this.flushDelayNotify();
+    }
+    if (items.length === 0) return;
+    const run = this.delayGroupRun;
+    const guarded = this.context !== null;
+    if (guarded) beginDelayProbeUse();
+    this.testingAll = true;
+    try {
+      const tasks: Promise<number>[] = [];
+      for (let i = 0; i < items.length; i++) {
+        tasks.push(this.enqueueProbe(items[i][0], items[i][1], run));
+      }
       this.syncTesting();
+      this.notify();
+      await Promise.all(tasks);
+    } finally {
+      if (run === this.delayGroupRun) {
+        this.testingAll = false;
+        this.syncTesting();
+        this.notify();
+        await this.refreshAfterProbes(run);
+      }
+      if (guarded) endDelayProbeUse();
     }
   }
 
@@ -1253,12 +1364,36 @@ export class ProxyViewModel {
   }
 
   private syncTesting(): void {
-    const keys = this.delayBook.testingKeys();
-    const next: Set<string> = new Set();
-    for (let i = 0; i < keys.length; i++) {
-      next.add(keys[i]);
+    const pending: Set<string> = new Set(this.delayBook.testingKeys());
+    this.testing = pending;
+    const covered: Set<string> = new Set();
+    const groups: Set<string> = new Set();
+    this.activeGroupMembers.forEach((keys: Set<string>, name: string) => {
+      let hasPending = false;
+      keys.forEach((key: string) => {
+        covered.add(key);
+        if (pending.has(key)) hasPending = true;
+      });
+      if (hasPending) groups.add(name);
+    });
+    // 成员完全被当前在途批次覆盖的代理组同步显示进度，避免重复触发同批测速。
+    if (covered.size > 0) {
+      for (let i = 0; i < this.groups.length; i++) {
+        const group = this.groups[i];
+        if (groups.has(group.name)) continue;
+        let allCovered = true;
+        let hasPending = false;
+        for (let j = 0; j < group.all.length; j++) {
+          const target = this.resolveScopedTarget(group.all[j], group.name);
+          if (target.length === 0) continue;
+          const key = this.storageKeyFor(target, group.name);
+          if (!covered.has(key)) { allCovered = false; break; }
+          if (pending.has(key)) hasPending = true;
+        }
+        if (allCovered && hasPending) groups.add(group.name);
+      }
     }
-    this.testing = next;
+    this.testingGroups = groups;
   }
 
   private localDelayOf(name: string): number {
@@ -1267,15 +1402,19 @@ export class ProxyViewModel {
 
   /**
    * 页面展示用的延迟：按真实节点归并（子代理组自动同步其当前出口节点）；
-   * 本地测速与内核 history 按最新可确认时间归并；
-   * state=stale 表示数值是旧结果（超过 DELAY_STALE_AFTER_MS），不能显示成新测速值。
+   * 传入 groupName 时优先读取该组的独立测速结果，避免不同供应商同名节点串组展示。
    */
-  delayDisplay(name: string, now: number): DelayDisplay {
-    const target = resolveDelayTarget(name, this.proxies);
+  delayDisplay(name: string, now: number, groupName: string = ''): DelayDisplay {
+    const target = this.resolveScopedTarget(name, groupName);
     if (target.length === 0) {
       return { state: 'unknown', value: -1 };
     }
-    const proxy = this.proxies[target];
+    const ambiguous = this.ambiguousProxyNames.has(target);
+    if (ambiguous && groupName.length === 0) {
+      return { state: 'unknown', value: -1 };
+    }
+    const lookupKey = this.storageKeyFor(target, groupName);
+    const proxy = ambiguous ? this.scopedProxies[groupName]?.[target] : this.proxies[target];
     let historyDelay: number | undefined = undefined;
     let historyTime: number | string | undefined = undefined;
     if (proxy !== undefined && proxy.history !== undefined && proxy.history.length > 0) {
@@ -1283,10 +1422,10 @@ export class ProxyViewModel {
       historyDelay = last.delay;
       historyTime = last.time;
     }
-    const localDelay = typeof this.delays[target] === 'number' ? this.delays[target] : undefined;
-    const localAt = typeof this.delayAt[target] === 'number' ? this.delayAt[target] : undefined;
+    const localDelay = typeof this.delays[lookupKey] === 'number' ? this.delays[lookupKey] : undefined;
+    const localAt = typeof this.delayAt[lookupKey] === 'number' ? this.delayAt[lookupKey] : undefined;
     return resolveDelayDisplay({
-      testing: this.testing.has(target),
+      testing: this.testing.has(lookupKey),
       localDelay: localDelay,
       localAt: localAt,
       historyDelay: historyDelay,
@@ -1297,13 +1436,16 @@ export class ProxyViewModel {
 
   /** 离开页面时取消尚未发出的批量测速，清理转圈态与节流刷新定时器。 */
   cancelDelayTests(): void {
+    const changed = this.testingGroups.size > 0 || this.testing.size > 0 || this.testingAll;
     this.delayGroupRun++;
-    this.delayBook.reset();
-    this.testingGroup = '';
+    this.delayBook.cancelPending();
+    this.probeTasks.clear();
+    this.probeClientPromise = null;
+    this.activeGroupMembers.clear();
     this.testingAll = false;
     this.flushDelayNotify();
     this.syncTesting();
-    this.notify();
+    if (changed) this.notify();
   }
 
   /** 离开页面时清理挂起的节流刷新定时器，避免无意义的后台重绘。 */
@@ -1357,6 +1499,17 @@ export class ProxyViewModel {
     // ClashBox 的 NAPI 直接返回代理映射；mihomo HTTP API 则包在 proxies 字段中。
     // 同时兼容两种结构，避免配置已经加载却被界面误判为空。
     const proxyMap = data.proxies ?? data as Record<string, Proxy>;
+    const nextAmbiguous = new Set<string>(data.ambiguousProxyNames ?? []);
+    // 供应商刷新后重名集合可能变化，避免旧身份规则下的晚到结果污染新状态。
+    if (nextAmbiguous.size !== this.ambiguousProxyNames.size ||
+      Array.from(nextAmbiguous).some((name: string) => !this.ambiguousProxyNames.has(name))) {
+      this.delays = {};
+      this.delayAt = {};
+      this.cancelDelayTests();
+      this.delayBook.reset();
+    }
+    this.ambiguousProxyNames = nextAmbiguous;
+    this.scopedProxies = data.scopedProxies ?? {};
     this.proxies = proxyMap;
     this.matchTarget = data.matchTarget ?? '';
     this.mode = data.mode ?? this.mode;

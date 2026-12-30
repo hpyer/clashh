@@ -173,3 +173,13 @@ test('a later card history result wins over older app result; latest app measure
  assert.deepEqual(resolveDelayDisplay({...input,localAt:now}),{state:'fresh',value:120});
  assert.deepEqual(resolveDelayDisplay({...input,testing:true}),{state:'testing',value:-1});
 });
+test('card never attributes bare-name history to an ambiguous supplier node',()=>{
+ const raw={mode:'rule',ambiguousProxyNames:['shared'],proxies:{
+  GroupA:{name:'GroupA',type:'Selector',now:'shared',all:['shared','single']},
+  shared:{name:'shared',type:'Socks5',history:[{time:0,delay:123}]},
+  single:{name:'single',type:'Socks5',history:[{time:0,delay:42}]}
+ }};
+ const nodes=parseNodeView(JSON.stringify(raw),3).nodes;
+ assert.equal(nodes.find(n=>n.name==='shared').delay,-1);
+ assert.equal(nodes.find(n=>n.name==='single').delay,42);
+});

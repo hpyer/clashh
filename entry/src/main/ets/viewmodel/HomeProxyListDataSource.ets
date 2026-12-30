@@ -52,8 +52,8 @@ export class HomeProxyListDataSource implements IDataSource {
     this.listeners = this.listeners.filter((item: DataChangeListener) => item !== listener);
   }
 
-  update(groups: ProxyGroup[], proxies: Record<string, Proxy>, expanded: Set<string>, testingGroup: string,
-    delayOf: (name: string) => DelayDisplay, routes?: Map<string, GroupRoute>,
+  update(groups: ProxyGroup[], proxies: Record<string, Proxy>, expanded: Set<string>, testingGroups: Set<string> | string,
+    delayOf: (name: string, groupName?: string) => DelayDisplay, routes?: Map<string, GroupRoute>,
     includeGroupDelay: boolean = false): void {
     const next: HomeProxyListRow[] = [row('overview'), row('mode'), row('intro')];
     const delayCache: Map<string, DelayDisplay> = new Map();
@@ -66,15 +66,18 @@ export class HomeProxyListDataSource implements IDataSource {
       header.icon = group.icon ?? '📁';
       header.current = group.now ?? '--';
       header.expanded = open;
-      header.testing = testingGroup === group.name;
+      header.testing = typeof testingGroups === 'string'
+        ? testingGroups === group.name
+        : testingGroups.has(group.name);
       if (includeGroupDelay) {
         const target = header.route?.exit || group.now || '';
         if (target.length > 0 && target !== '--' && target !== 'DIRECT' && target !== 'REJECT' &&
           target !== 'REJECT-DROP' && target !== 'PASS') {
-          let display = delayCache.get(target);
+          const cacheKey = delayOf.length >= 2 ? group.name + '\0' + target : target;
+          let display = delayCache.get(cacheKey);
           if (display === undefined) {
-            display = delayOf(target);
-            delayCache.set(target, display);
+            display = delayOf(target, group.name);
+            delayCache.set(cacheKey, display);
           }
           header.delayState = display.state;
           header.delay = display.value;
@@ -94,12 +97,13 @@ export class HomeProxyListDataSource implements IDataSource {
           delayTarget === 'REJECT-DROP' || delayTarget === 'PASS') {
           display = { state: 'unknown', value: -1 };
         } else {
-          const cached = delayCache.get(delayTarget);
+          const cacheKey = delayOf.length >= 2 ? group.name + '\0' + delayTarget : delayTarget;
+          const cached = delayCache.get(cacheKey);
           if (cached !== undefined) {
             display = cached;
           } else {
-            display = delayOf(delayTarget);
-            delayCache.set(delayTarget, display);
+            display = delayOf(delayTarget, group.name);
+            delayCache.set(cacheKey, display);
           }
         }
         const node = row('node', group.name, name);

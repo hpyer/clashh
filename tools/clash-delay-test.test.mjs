@@ -98,6 +98,7 @@ test('batch delay test uses bounded sliding-window concurrency and updates UI in
   inFlight.get('Node-1').resolve(JSON.stringify({ delay: 88 }));
   await Promise.resolve();
   await Promise.resolve();
+  await Promise.resolve();
   assert.equal(vm.delayDisplay('Node-1', Date.now()).state, 'fresh');
   assert.equal(vm.delayDisplay('Node-1', Date.now()).value, 88);
   assert.equal(vm.delayDisplay('Node-0', Date.now()).state, 'testing');
@@ -291,4 +292,67 @@ test('testNodes retries cold-start timeouts once with bounded auto-probe concurr
   assert.equal(vm.delayDisplay('WarmNode', Date.now()).value, 45);
   assert.equal(vm.delayDisplay('ColdNode', Date.now()).state, 'fresh');
   assert.equal(vm.delayDisplay('ColdNode', Date.now()).value, 92);
+});
+
+test('multiple groups share pending probes and isolate ambiguous supplier node latencies by group', async () => {
+  const calls = [];
+  const inFlight = new Map();
+  const proxies = {
+    GroupA: { name: 'GroupA', type: 'Selector', now: 'Shared', all: ['Shared', 'Common'] },
+    GroupB: { name: 'GroupB', type: 'Selector', now: 'Shared', all: ['Shared', 'Common', 'Extra'] },
+    GroupC: { name: 'GroupC', type: 'Selector', now: 'Common', all: ['Common'] },
+    Shared: { name: 'Shared', type: 'Vless', history: [] },
+    Common: { name: 'Common', type: 'Trojan', history: [] },
+    Extra: { name: 'Extra', type: 'Shadowsocks', history: [] }
+  };
+  const client = {
+    request(method, params) {
+      if (method === 4) {
+        return Promise.resolve(JSON.stringify({
+          proxies,
+          mode: 'rule',
+          ambiguousProxyNames: ['Shared'],
+          scopedProxies: {
+            GroupA: { Shared: { name: 'Shared', type: 'Vless', history: [] } },
+            GroupB: { Shared: { name: 'Shared', type: 'Vless', history: [] } }
+          }
+        }));
+      }
+      const key = `${params[1] ?? ''}|${params[0]}`;
+      calls.push(key);
+      return new Promise((resolve) => {
+        inFlight.set(key, resolve);
+      });
+    }
+  };
+
+  const { ProxyViewModel } = loadProxyViewModel(client);
+  const vm = new ProxyViewModel();
+  await vm.queryGroups();
+
+  const runA = vm.testGroup(vm.groups.find((g) => g.name === 'GroupA'));
+  const runB = vm.testGroup(vm.groups.find((g) => g.name === 'GroupB'));
+  await Promise.resolve();
+
+  // Common 非歧义节点跨组共享同一次测速；Shared 歧义节点按组独立测速；GroupC 被完全覆盖同步显示测速中
+  assert.equal(calls.filter((k) => k.endsWith('|Common')).length, 1);
+  assert.equal(calls.includes('GroupA|Shared'), true);
+  assert.equal(calls.includes('GroupB|Shared'), true);
+  assert.equal(vm.testingGroups.has('GroupA'), true);
+  assert.equal(vm.testingGroups.has('GroupB'), true);
+  assert.equal(vm.testingGroups.has('GroupC'), true);
+
+  inFlight.get('GroupA|Shared')(JSON.stringify({ delay: 33 }));
+  inFlight.get('GroupB|Shared')(JSON.stringify({ delay: 199 }));
+  inFlight.get('GroupA|Common')(JSON.stringify({ delay: 55 }));
+  inFlight.get('GroupB|Extra')(JSON.stringify({ delay: 77 }));
+  await Promise.all([runA, runB]);
+
+  const now = Date.now();
+  assert.equal(vm.delayDisplay('Shared', now, 'GroupA').value, 33);
+  assert.equal(vm.delayDisplay('Shared', now, 'GroupB').value, 199);
+  assert.equal(vm.delayDisplay('Shared', now).state, 'unknown');
+  assert.equal(vm.delayDisplay('Common', now, 'GroupA').value, 55);
+  assert.equal(vm.delayDisplay('Common', now, 'GroupB').value, 55);
+  assert.equal(vm.delayDisplay('Extra', now, 'GroupB').value, 77);
 });

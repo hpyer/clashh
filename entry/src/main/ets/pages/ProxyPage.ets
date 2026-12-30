@@ -6,7 +6,7 @@ import { showClashToast } from '../common/ClashPopup';
 // 不是节点健康检查；延迟数字只代表一次探测结果，节点能否使用仍由 alive 等字段决定。
 // 因此旧结果只能显示为“旧”，不能伪装成刚测出的新结果，也不能据此判断节点健康。
 
-import { ProxyViewModel, DELAY_GOOD_MS, DELAY_FAIR_MS, DelayDisplay } from '../viewmodel/ProxyViewModel';
+import { ProxyViewModel, DELAY_GOOD_MS, DELAY_FAIR_MS, DelayDisplay, delayScopeKey } from '../viewmodel/ProxyViewModel';
 import { I18n, ProxyGroup, Proxy } from 'proxy_core';
 import { common } from '@kit.AbilityKit';
 import { isWidePhoneBreakpoint } from '../common/breakpoint/BreakPointSystem2D';
@@ -37,7 +37,7 @@ export struct ProxyPage {
   @State mode: string = 'rule';
   @State keyword: string = '';
   @State testingNames: string[] = [];
-  @State testingGroup: string = '';
+  @State testingGroups: string[] = [];
   @State expandedNames: string[] = [];
   /** 测速展示用的本地时钟：只驱动“旧结果”文案，不发起任何请求。 */
   @State delayNow: number = Date.now();
@@ -105,7 +105,7 @@ export struct ProxyPage {
     this.mode = this.vm.mode;
     this.keyword = this.vm.keyword;
     this.testingNames = Array.from(this.vm.testing);
-    this.testingGroup = this.vm.testingGroup;
+    this.testingGroups = Array.from(this.vm.testingGroups);
     this.expandedNames = Array.from(this.vm.expanded);
     // 强制刷新测速展示时钟：测速完成/失败后立即反映最新状态（含 stale 重判）。
     this.delayNow = Date.now();
@@ -154,8 +154,8 @@ export struct ProxyPage {
   }
 
   /** 测速展示文本：状态统一由 ProxyViewModel.delayDisplay 归并，页面不重复判 staleness。 */
-  delayText(name: string): string {
-    const display: DelayDisplay = this.vm.delayDisplay(name, this.delayNow);
+  delayText(name: string, groupName: string = ''): string {
+    const display: DelayDisplay = this.vm.delayDisplay(name, this.delayNow, groupName);
     if (display.state === 'fresh') {
       return display.value > 0 ? display.value + 'ms' : I18n.t('home_delay_timeout');
     }
@@ -173,8 +173,8 @@ export struct ProxyPage {
   }
 
   /** 测速结果着色：只有“新鲜”的结果才用阈值色，旧结果/未知一律弱化。 */
-  delayColor(name: string): ResourceColor {
-    const display: DelayDisplay = this.vm.delayDisplay(name, this.delayNow);
+  delayColor(name: string, groupName: string = ''): ResourceColor {
+    const display: DelayDisplay = this.vm.delayDisplay(name, this.delayNow, groupName);
     if (display.state === 'timeout' || display.state === 'error') return $r('app.color.error');
     if (display.state !== 'fresh') return $r('sys.color.font_tertiary');
     if (display.value <= DELAY_GOOD_MS) return $r('app.color.success');
@@ -346,7 +346,7 @@ export struct ProxyPage {
           .margin({ right: 8 })
           .maxLines(1)
         // 批量测速：进行中显示转圈（测速 ≠ 健康检查）
-        if (this.testingGroup === group.name) {
+        if (this.testingGroups.includes(group.name)) {
           Row({ space: 5 }) {
             LoadingProgress().width(14).height(14)
               .color($r('sys.color.font_primary'))
@@ -403,13 +403,13 @@ export struct ProxyPage {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor((group.now === name) ? $r('app.color.brand') : $r('sys.color.font_primary'))
-      if (this.testingNames.includes(name)) {
+      if (this.testingNames.includes(delayScopeKey(name, group.name)) || this.testingNames.includes(name)) {
         LoadingProgress().width(14).height(14)
       } else {
-        Text(this.delayText(name))
+        Text(this.delayText(name, group.name))
           .fontSize(11)
-          .fontColor(this.delayColor(name))
-          .onClick(() => { this.vm.testDelay(name); })
+          .fontColor(this.delayColor(name, group.name))
+          .onClick(() => { this.vm.testDelay(name, group.name); })
       }
       if (group.now === name) {
         SymbolGlyph($r('sys.symbol.checkmark'))

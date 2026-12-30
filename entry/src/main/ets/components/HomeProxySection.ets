@@ -185,8 +185,8 @@ export struct HomeProxySection {
     this.onRoute(exit, this.vm.mode, JSON.stringify([this.pinKey, this.vm.mode, ...choices]));
     this.mode = this.vm.mode;
     const now = Date.now();
-    this.rows.update(displayGroups, this.vm.proxies, this.vm.expanded, this.vm.testingGroup,
-      (name: string) => this.vm.delayDisplay(name, now), plan.routes, true);
+    this.rows.update(displayGroups, this.vm.proxies, this.vm.expanded, this.vm.testingGroups,
+      (name: string, groupName?: string) => this.vm.delayDisplay(name, now, groupName ?? ''), plan.routes, true);
     this.latestRoutes = plan.routes;
     this.scheduleAutoProbe(displayGroups);
   }
@@ -227,7 +227,7 @@ export struct HomeProxySection {
         target === 'REJECT-DROP' || target === 'PASS') {
         continue;
       }
-      const display = this.vm.delayDisplay(target, now);
+      const display = this.vm.delayDisplay(target, now, g.name);
       if (display.state === 'unknown' || display.state === 'stale') {
         const lastAt = this.lastAutoProbeAt.get(target) ?? 0;
         if (now - lastAt >= 60 * 1000) {
@@ -671,7 +671,7 @@ export struct HomeProxySection {
           .backgroundColor($r('app.color.button_container_background'))
           .onClick(() => {
             this.markInnerClick();
-            this.vm.testDelay(row.name);
+            this.vm.testDelay(row.name, row.group);
           })
       }
       if (row.selected) {

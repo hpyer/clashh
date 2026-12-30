@@ -34,6 +34,7 @@ export interface ProxyStatus {
 interface ProxiesResponse {
   proxies?: Record<string, ProxyStatus>;
   mode?: string;
+  ambiguousProxyNames?: string[];
 }
 
 interface ConfigEntry {
@@ -97,7 +98,8 @@ function latestDelay(proxy: ProxyStatus | undefined): number {
 }
 
 /** 当前出口节点优先；卡片只展示真实节点，不把 GLOBAL/自动选择/故障转移当作节点。 */
-function parseProxyMap(proxyMap: Record<string, ProxyStatus>, limit: number, mode: string = 'rule'): NodeView {
+function parseProxyMap(proxyMap: Record<string, ProxyStatus>, limit: number, mode: string = 'rule',
+  ambiguousNames: string[] = []): NodeView {
   const groups = Object.values(proxyMap).filter((proxy: ProxyStatus) =>
     proxy.name !== 'GLOBAL' && isGroup(proxy));
   const referenced: Set<string> = new Set();
@@ -119,7 +121,7 @@ function parseProxyMap(proxyMap: Record<string, ProxyStatus>, limit: number, mod
     if (!ordered.includes(name)) ordered.push(name);
   });
   const nodes: CardNode[] = ordered.slice(0, limit).map((name: string): CardNode => ({
-    name, delay: latestDelay(proxyMap[name]), current: name === current
+    name, delay: ambiguousNames.includes(name) ? -1 : latestDelay(proxyMap[name]), current: name === current
   }));
   return { current: current.length > 0 ? current : '--', nodes, total: ordered.length };
 }
@@ -128,7 +130,7 @@ function parseProxyMap(proxyMap: Record<string, ProxyStatus>, limit: number, mod
 export function parseNodeView(raw: string, limit: number): NodeView {
   const response = JSON.parse(raw) as ProxiesResponse;
   const proxyMap = response.proxies ?? response as Record<string, ProxyStatus>;
-  return parseProxyMap(proxyMap, limit, response.mode ?? 'rule');
+  return parseProxyMap(proxyMap, limit, response.mode ?? 'rule', response.ambiguousProxyNames ?? []);
 }
 
 function stringList(value: Object | undefined): string[] {

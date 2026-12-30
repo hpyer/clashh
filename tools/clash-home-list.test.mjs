@@ -77,3 +77,13 @@ test('switching subscriptions discards old node identities and preserves final c
   assert.equal(f.data.getData(4).name, 'Different node');
   assert.equal(f.data.getData(4).last, true);
 });
+
+test('multiple collapsed group headers render independent testing state', () => {
+  const f = fixture(2);
+  f.update(new Set(), new Set(['GLOBAL', 'Select']));
+  assert.equal(f.data.getData(3).testing, true);
+  assert.equal(f.data.getData(4).testing, true);
+  f.update(new Set(), new Set(['Select']));
+  assert.equal(f.data.getData(3).testing, false);
+  assert.equal(f.data.getData(4).testing, true);
+});
