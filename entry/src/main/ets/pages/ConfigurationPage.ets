@@ -112,6 +112,8 @@ export struct ConfigurationPage {
   @State profiles: Profile[] = [];
   @State providers: ProxyProviderItem[] = [];
   @State private refreshingProviders: boolean = false;
+  @State private updatingProviderName: string = '';
+  private providerUpdateEpoch: number = 0;
   private readonly providerQuotaCache: Map<string, CachedProviderQuota> = new Map();
   private providerCacheLoaded: boolean = false;
   private providerCacheStore: ProviderCacheStore = { v: 1, profiles: {} };
@@ -148,6 +150,8 @@ export struct ConfigurationPage {
   aboutToDisappear(): void {
     this.pageAlive = false;
     ++this.refreshEpoch;
+    ++this.providerUpdateEpoch;
+    this.updatingProviderName = '';
     this.stopTrafficUpdates();
   }
 
@@ -162,6 +166,8 @@ export struct ConfigurationPage {
 
   onActiveChanged(): void {
     ++this.refreshEpoch;
+    ++this.providerUpdateEpoch;
+    this.updatingProviderName = '';
     if (this.active && this.appForeground) {
       this.startTrafficUpdates();
       void this.refresh();
@@ -172,6 +178,8 @@ export struct ConfigurationPage {
 
   onForegroundChanged(): void {
     ++this.refreshEpoch;
+    ++this.providerUpdateEpoch;
+    this.updatingProviderName = '';
     if (this.pageAlive && this.active && this.appForeground) {
       this.startTrafficUpdates();
       void this.refresh();
@@ -194,6 +202,10 @@ export struct ConfigurationPage {
       this.profiles = data.profiles;
       this.rescueUids = presentation.rescueUids;
       this.cleanupUids = presentation.cleanupUids;
+      if (this.currentUid !== data.current) {
+        ++this.providerUpdateEpoch;
+        this.updatingProviderName = '';
+      }
       this.currentUid = data.current;
       this.loadError = '';
       // 索引损坏后从备份/配置文件恢复时提示一次，避免用户以为配置被清空。
@@ -397,6 +409,43 @@ export struct ConfigurationPage {
       }
     }
     return null;
+  }
+
+  /** 手动刷新单个外部 HTTP 代理供应商（调用内核 UpdateProvider 并防过期回调串扰）。 */
+  private async updateExternalProvider(provider: ProxyProviderItem): Promise<void> {
+    if (provider.vehicleType !== 'HTTP' || this.updatingProviderName.length > 0 || !this.pageAlive || !this.active) {
+      return;
+    }
+    if (this.client.getState() !== ClashClientState.Connected) {
+      this.toast(I18n.t('config_provider_core_unavailable'));
+      return;
+    }
+    const updateEpoch = ++this.providerUpdateEpoch;
+    const profileUid = this.currentUid;
+    this.updatingProviderName = provider.name;
+    try {
+      await this.client.request(RpcMethod.UpdateProvider, [provider.name], 20000);
+      if (!this.pageAlive || !this.active || !this.appForeground ||
+        updateEpoch !== this.providerUpdateEpoch || profileUid !== this.currentUid) {
+        return;
+      }
+      this.toast(I18n.t('config_provider_updated', provider.name));
+      if (profileUid.length > 0) {
+        void this.loadProviders(this.refreshEpoch, profileUid, true);
+      }
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      void refreshAllCards(context, false);
+    } catch (e) {
+      if (!this.pageAlive || !this.active || !this.appForeground ||
+        updateEpoch !== this.providerUpdateEpoch || profileUid !== this.currentUid) {
+        return;
+      }
+      this.toast(I18n.t('config_provider_update_failed', (e as Error).message));
+    } finally {
+      if (updateEpoch === this.providerUpdateEpoch && this.updatingProviderName === provider.name) {
+        this.updatingProviderName = '';
+      }
+    }
   }
 
   private async statProviderMtime(filePath: string): Promise<number> {
@@ -1244,7 +1293,8 @@ export struct ConfigurationPage {
                   this.ProviderRow(provider)
                 }, (provider: ProxyProviderItem) =>
                   provider.name + ':' + provider.iconText + ':' + provider.nodeCount + ':' +
-                  provider.vehicleType + ':' + provider.updatedAt + ':' + provider.usedBytes + ':' + provider.totalBytes)
+                  provider.vehicleType + ':' + provider.updatedAt + ':' + provider.usedBytes + ':' +
+                  provider.totalBytes + ':' + (this.updatingProviderName === provider.name ? '1' : '0'))
               }
               .width('100%')
               .backgroundColor($r('sys.color.comp_background_primary'))
@@ -1556,6 +1606,21 @@ export struct ConfigurationPage {
           .height(3)
         }
         .alignItems(HorizontalAlign.End)
+      }
+
+      if (provider.vehicleType === 'HTTP') {
+        if (this.updatingProviderName === provider.name) {
+          LoadingProgress().width(15).height(15).color($r('app.color.brand_text'))
+        } else {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(15)
+            .fontColor([this.updatingProviderName.length === 0 ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')])
+            .padding({ left: 4, right: 2, top: 4, bottom: 4 })
+            .accessibilityText($r('app.string.config_update'))
+            .onClick(() => {
+              void this.updateExternalProvider(provider);
+            })
+        }
       }
     }
     .width('100%')

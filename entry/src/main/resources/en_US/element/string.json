@@ -21,6 +21,18 @@
       "value": "%d nodes"
     },
     {
+      "name": "config_provider_updated",
+      "value": "Updated provider %s"
+    },
+    {
+      "name": "config_provider_update_failed",
+      "value": "Failed to update provider: %s"
+    },
+    {
+      "name": "config_provider_core_unavailable",
+      "value": "Core is not ready. Connect or reload a profile first."
+    },
+    {
       "name": "ip_details",
       "value": "IP check details"
     },

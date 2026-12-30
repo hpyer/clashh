@@ -21,6 +21,18 @@
       "value": "%d 个节点"
     },
     {
+      "name": "config_provider_updated",
+      "value": "已更新供应商 %s"
+    },
+    {
+      "name": "config_provider_update_failed",
+      "value": "更新供应商失败：%s"
+    },
+    {
+      "name": "config_provider_core_unavailable",
+      "value": "内核未就绪，请先启用配置或连接后再试"
+    },
+    {
       "name": "ip_details",
       "value": "IP 检测详情"
     },
