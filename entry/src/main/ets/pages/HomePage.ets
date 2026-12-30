@@ -60,6 +60,7 @@ export struct HomePage {
   private checker: ExitChecker = new ExitChecker();
   @State private ipResult: ExitCheckState = new ExitCheckState();
   private initialIpChecked: boolean = false;
+  private foregroundIpRefreshPending: boolean = false;
   private autoIpTimer: number = -1;
   private vm: HomeViewModel = new HomeViewModel();
   /** 普通核对只在后台执行，只有实际重连才占用连接按钮。 */
@@ -105,9 +106,11 @@ export struct HomePage {
       if (!this.state.checking) {
         if (!this.initialIpChecked) {
           this.initialIpChecked = true;
+          this.foregroundIpRefreshPending = false;
           this.scheduleAutoIpCheck(200);
         } else if (s.connected !== wasConnected) {
           // 开启连接后等待 TUN 与本地代理端口就绪再通过代理查询；关闭连接后等待路由恢复再重新获取。
+          this.foregroundIpRefreshPending = false;
           this.scheduleAutoIpCheck(900);
         }
       }
@@ -124,16 +127,37 @@ export struct HomePage {
     await this.checker.run(backup, I18n.t('ip_lang') === 'en');
   }
 
-  private scheduleAutoIpCheck(delayMs: number): void {
+  private clearAutoIpTimer(): void {
     if (this.autoIpTimer !== -1) {
       clearTimeout(this.autoIpTimer);
       this.autoIpTimer = -1;
     }
+  }
+
+  private scheduleAutoIpCheck(delayMs: number): void {
+    this.clearAutoIpTimer();
     this.autoIpTimer = setTimeout(() => {
       this.autoIpTimer = -1;
       if (!this.appForeground) return;
+      if (this.state.checking || this.state.connecting || this.reconnecting) {
+        this.foregroundIpRefreshPending = true;
+        return;
+      }
       void this.runIpCheck(false);
     }, delayMs);
+  }
+
+  /** 每次从后台重新打开应用回到首页时，清除旧出口 IP 并重新检测。 */
+  private refreshForegroundIpIfNeeded(): void {
+    if (!this.foregroundIpRefreshPending || !this.initialIpChecked || !this.active || !this.appForeground) {
+      return;
+    }
+    if (this.state.checking || this.state.connecting || this.reconnecting) {
+      return;
+    }
+    this.foregroundIpRefreshPending = false;
+    this.checker.reset();
+    this.scheduleAutoIpCheck(200);
   }
 
   /**
@@ -162,6 +186,7 @@ export struct HomePage {
     if (this.active && this.appForeground) {
       this.startVisibleUpdates();
       this.refreshProxyModeDisplay();
+      this.refreshForegroundIpIfNeeded();
       this.recoverIfNeeded();
       if (this.previewReady) this.refreshWarmUp();
     } else {
@@ -187,10 +212,7 @@ export struct HomePage {
   }
 
   aboutToDisappear(): void {
-    if (this.autoIpTimer !== -1) {
-      clearTimeout(this.autoIpTimer);
-      this.autoIpTimer = -1;
-    }
+    this.clearAutoIpTimer();
     this.checker.reset();
     this.stopVisibleUpdates();
   }
@@ -236,12 +258,15 @@ export struct HomePage {
 
   onAppForegroundChanged(): void {
     if (this.appForeground) {
+      this.foregroundIpRefreshPending = true;
       if (this.active) {
         this.startVisibleUpdates();
         this.refreshProxyModeDisplay();
+        this.refreshForegroundIpIfNeeded();
       }
       this.recoverIfNeeded();
     } else {
+      this.clearAutoIpTimer();
       this.stopVisibleUpdates();
     }
   }
@@ -281,6 +306,9 @@ export struct HomePage {
       if (!this.previewReady && this.appForeground) {
         this.previewReady = true;
         if (!this.state.connected && !this.state.connecting && this.active) this.warmUpCoreInBackground();
+      }
+      if (this.foregroundIpRefreshPending) {
+        this.refreshForegroundIpIfNeeded();
       }
     }
   }

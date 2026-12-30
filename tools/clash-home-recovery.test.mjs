@@ -98,3 +98,72 @@ test('cold start reserves the profile for recovery before starting a disconnecte
     assert.deepEqual(events, connected ? ['recovery'] : ['recovery','preview']);
   }
 });
+
+test('reopening the app from background clears stale exit IP and schedules a fresh check', () => {
+  const fromRefresh = home.indexOf('  private refreshForegroundIpIfNeeded(');
+  const toWarmUp = home.indexOf('  /**\n   * 首页一出现就在后台预热内核', fromRefresh);
+  const fromActive = home.indexOf('  onActiveChanged():');
+  const toRefreshWarmUp = home.indexOf('  /**\n   * 断开后回到前台时重新预热一次', fromActive);
+  const fromForeground = home.indexOf('  onAppForegroundChanged():');
+  const toNetLoss = home.indexOf('  onNetworkLoss():', fromForeground);
+  const Fixture = new Function(stripTypeScriptTypes(
+    'class Fixture {\n' +
+    home.slice(fromRefresh, toWarmUp) + '\n' +
+    home.slice(fromActive, toRefreshWarmUp) + '\n' +
+    home.slice(fromForeground, toNetLoss) + '\n}'
+  ) + '\nreturn Fixture;')();
+
+  const events = [];
+  const page = Object.assign(new Fixture(), {
+    active: true,
+    appForeground: true,
+    initialIpChecked: true,
+    foregroundIpRefreshPending: false,
+    previewReady: false,
+    reconnecting: false,
+    state: { checking: false, connecting: false, connected: true },
+    checker: { reset: () => events.push('reset') },
+    clearAutoIpTimer: () => events.push('clearTimer'),
+    scheduleAutoIpCheck: (ms) => events.push(`schedule:${ms}`),
+    startVisibleUpdates: () => {},
+    stopVisibleUpdates: () => {},
+    refreshProxyModeDisplay: () => {},
+    recoverIfNeeded: () => {},
+    refreshWarmUp: () => {}
+  });
+
+  // 回到后台再打开应用（停留在首页）：应立即清旧 IP 并重新检测。
+  page.appForeground = false;
+  page.onAppForegroundChanged();
+  assert.deepEqual(events, ['clearTimer']);
+  events.length = 0;
+
+  page.appForeground = true;
+  page.onAppForegroundChanged();
+  assert.deepEqual(events, ['reset', 'schedule:200']);
+  assert.equal(page.foregroundIpRefreshPending, false);
+  events.length = 0;
+
+  // 应用内普通切 Tab 不应重复触发检测。
+  page.active = false;
+  page.onActiveChanged();
+  page.active = true;
+  page.onActiveChanged();
+  assert.deepEqual(events, []);
+
+  // 从后台回到非首页 Tab，切回首页时再补一次重新检测。
+  page.active = false;
+  page.appForeground = false;
+  page.onAppForegroundChanged();
+  events.length = 0;
+
+  page.appForeground = true;
+  page.onAppForegroundChanged();
+  assert.deepEqual(events, []);
+  assert.equal(page.foregroundIpRefreshPending, true);
+
+  page.active = true;
+  page.onActiveChanged();
+  assert.deepEqual(events, ['reset', 'schedule:200']);
+  assert.equal(page.foregroundIpRefreshPending, false);
+});
