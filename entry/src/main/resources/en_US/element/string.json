@@ -497,6 +497,10 @@
       "value": "Current"
     },
     {
+      "name": "config_switching",
+      "value": "Switching"
+    },
+    {
       "name": "config_delete",
       "value": "Delete"
     },

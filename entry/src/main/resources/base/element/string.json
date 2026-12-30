@@ -497,6 +497,10 @@
       "value": "当前"
     },
     {
+      "name": "config_switching",
+      "value": "切换中"
+    },
+    {
       "name": "config_delete",
       "value": "删除"
     },

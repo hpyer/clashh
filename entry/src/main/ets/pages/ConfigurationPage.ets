@@ -120,6 +120,7 @@ export struct ConfigurationPage {
   private yamlMetaCacheMtime: number = -1;
   private yamlMetaCache: Map<string, ProviderYamlMeta> = new Map();
   @State currentUid: string = '';
+  @State private switchingUid: string = '';
   @State urlInput: string = '';
   @State loading: boolean = false;
   @State editingUid: string = '';
@@ -699,7 +700,7 @@ export struct ConfigurationPage {
   }
 
   async useProfile(uid: string): Promise<void> {
-    if (uid === this.currentUid) return; // 重复点击当前卡片不重载内核。
+    if (uid === this.currentUid || this.switchingUid === uid) return; // 重复点击当前或切换中的卡片不重载内核。
     if (this.recoveringUid.length > 0 || this.hasRescue(uid)) {
       this.toast(I18n.t('subscription_rescue_hint')); return;
     }
@@ -719,6 +720,7 @@ export struct ConfigurationPage {
     if (lease === 0) { this.toast(I18n.t('subscription_operation_busy')); return; }
     let previousUid = '';
     let loadAttempted = false;
+    this.switchingUid = uid;
     try {
       // 租约覆盖读取实际当前配置、内核加载、提交选择及失败回滚。
       const presentation = await repository.listForPresentation();
@@ -750,6 +752,7 @@ export struct ConfigurationPage {
       this.showActivationFailure(message, previousRestored);
     } finally {
       releaseProfileLease(lease);
+      this.switchingUid = '';
       // 只有内核加载、索引提交或回滚都已结束，才从真实仓库刷新两种尺寸的桌面卡片。
       if (loadAttempted) void refreshAllCards(context, false);
       await this.refresh();
@@ -1579,7 +1582,19 @@ export struct ConfigurationPage {
               SymbolGlyph($r('sys.symbol.pin_fill')).fontSize(11).fontColor([$r('app.color.brand')])
                 .accessibilityText($r('app.string.config_pinned'))
             }
-            if (p.uid === this.currentUid) {
+            if (p.uid === this.switchingUid) {
+              Row({ space: 4 }) {
+                LoadingProgress().width(10).height(10).color($r('app.color.brand_text'))
+                Text($r('app.string.config_switching'))
+                  .fontSize(10)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.brand_text'))
+              }
+              .padding({ left: 6, right: 7, top: 2, bottom: 2 })
+              .backgroundColor('#14477EFF')
+              .borderRadius(8)
+              .alignItems(VerticalAlign.Center)
+            } else if (p.uid === this.currentUid) {
               Text($r('app.string.config_current'))
                 .fontSize(10)
                 .fontWeight(FontWeight.Medium)
@@ -1672,6 +1687,17 @@ export struct ConfigurationPage {
     }
     .alignItems(HorizontalAlign.Start).padding(12).width('100%')
     .backgroundColor($r('sys.color.comp_background_primary')).borderRadius(16)
-    .border({ width: 1, color: p.uid === this.currentUid ? $r('app.color.brand') : Color.Transparent })
+    .border({ width: 1, color: p.uid === this.currentUid ? $r('app.color.brand') :
+      (p.uid === this.switchingUid ? '#66477EFF' : Color.Transparent) })
+    .opacity(this.switchingUid.length > 0 && p.uid !== this.switchingUid ? 0.65 : 1)
+    .animation({ duration: 180, curve: Curve.EaseOut })
+    .stateStyles({
+      normal: {
+        .scale({ x: 1, y: 1 })
+      },
+      pressed: {
+        .scale({ x: 0.985, y: 0.985 })
+      }
+    })
   }
 }
