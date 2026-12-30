@@ -369,7 +369,7 @@ export struct ConnectionsPage {
             .fontColor($r('sys.color.font_primary'))
         }
         .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .alignItems(HorizontalAlign.Center)
 
         Column({ space: 2 }) {
           Text($r('app.string.home_upload'))
@@ -382,7 +382,7 @@ export struct ConnectionsPage {
             .maxLines(1)
         }
         .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .alignItems(HorizontalAlign.Center)
 
         Column({ space: 2 }) {
           Text($r('app.string.home_download'))
@@ -395,7 +395,7 @@ export struct ConnectionsPage {
             .maxLines(1)
         }
         .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .alignItems(HorizontalAlign.Center)
 
         if (this.items.length > 0) {
           Button($r('app.string.connections_close_all'))
