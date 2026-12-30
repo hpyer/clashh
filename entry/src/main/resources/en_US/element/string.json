@@ -661,6 +661,14 @@
       "value": "Scan QR code"
     },
     {
+      "name": "config_scan_album",
+      "value": "Choose from album"
+    },
+    {
+      "name": "config_scan_camera",
+      "value": "Scan with camera"
+    },
+    {
       "name": "config_scan_recognized",
       "value": "Recognized. Tap “Import” to add it."
     },

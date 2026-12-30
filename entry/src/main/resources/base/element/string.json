@@ -661,6 +661,14 @@
       "value": "扫描二维码"
     },
     {
+      "name": "config_scan_album",
+      "value": "从相册选择"
+    },
+    {
+      "name": "config_scan_camera",
+      "value": "相机扫码"
+    },
+    {
       "name": "config_scan_recognized",
       "value": "已识别，点击“导入”完成添加"
     },
