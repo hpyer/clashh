@@ -4,7 +4,7 @@
 
 ## 项目概览
 
-ClashH 是一款基于 **mihomo** 内核（`Alpha` @ `f295ba6da4928af24f6f4c15f732e728b045db0a` + `kernel/patches/` 补丁）的 HarmonyOS 原生网络代理客户端（API 23+ / 目标 SDK 26.0.0，ARM64）。
+ClashH 是一款基于 **mihomo** 内核（`v1.19.36` @ `d3dadabf36a8bc9b957f3b023e2b41d47cc17cd0` + `kernel/patches/` 补丁）的 HarmonyOS 原生网络代理客户端（API 23+ / 目标 SDK 26.0.0，ARM64）。
 
 ### 仓库结构与架构
 

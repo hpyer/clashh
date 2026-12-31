@@ -29,8 +29,8 @@
 | 项 | 值 |
 | --- | --- |
 | 上游仓库 | <https://github.com/MetaCubeX/mihomo> |
-| 分支 | `Alpha` |
-| 提交 | `f295ba6da4928af24f6f4c15f732e728b045db0a` |
+| 版本 / Tag | `v1.19.36`（官方正式版） |
+| 提交 | `d3dadabf36a8bc9b957f3b023e2b41d47cc17cd0` |
 | 补丁 | `patches/0001-request-notify.patch` |
 
 补丁内容：在 `tunnel/statistic` 增加 `RequestNotify` 回调，供没有 HTTP Controller 的原生客户端

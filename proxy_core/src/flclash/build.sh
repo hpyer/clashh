@@ -42,6 +42,12 @@ GO_OHOS="${GO_OHOS:-go-ohos}"
 
 TOOLCHAIN="$OHOS_NATIVE_HOME/llvm"
 OUTPUT="$SCRIPT_DIR/../../libs/$OUTDIR/libflclash.so"
+UPSTREAM_FILE="$SCRIPT_DIR/../../../kernel/upstream.sh"
+if [ -z "${CORE_VERSION:-}" ] && [ -f "$UPSTREAM_FILE" ]; then
+  # shellcheck source=../../../kernel/upstream.sh
+  source "$UPSTREAM_FILE"
+  CORE_VERSION="${MIHOMO_VERSION:-}"
+fi
 CORE_VERSION="${CORE_VERSION:-$(git -C "$CORE_DIR" describe --tags --always --dirty 2>/dev/null || echo development)}"
 
 if [ ! -x "$GO_OHOS" ] && ! command -v "$GO_OHOS" >/dev/null 2>&1; then
