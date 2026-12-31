@@ -1894,7 +1894,7 @@
     },
     {
       "name": "tools_kernel_patches_note",
-      "value": "基于官方正式版 · 含鸿蒙 TUN 适配与请求记录补丁"
+      "value": "官方正式版 · 鸿蒙 TUN 与请求记录适配"
     },
     {
       "name": "tools_group_diagnostics",
