@@ -1415,13 +1415,14 @@ export struct ConfigurationPage {
                     Divider()
                       .color($r('sys.color.comp_divider'))
                       .strokeWidth(0.5)
-                      .margin({ left: 60, right: 14 })
+                      .margin({ left: 62, right: 14 })
                   }
                   this.ProviderRow(provider)
                 }, (provider: ProxyProviderItem) =>
                   provider.name + ':' + provider.iconText + ':' + provider.nodeCount + ':' +
                   provider.vehicleType + ':' + provider.updatedAt + ':' + provider.usedBytes + ':' +
-                  provider.totalBytes + ':' + (this.updatingProviderName === provider.name ? '1' : '0'))
+                  provider.totalBytes + ':' +
+                  (this.updatingProviderName === provider.name || (this.refreshingProviders && provider.vehicleType === 'HTTP') ? '1' : '0'))
               }
               .width('100%')
               .backgroundColor($r('sys.color.comp_background_primary'))
@@ -1678,8 +1679,9 @@ export struct ConfigurationPage {
       .height(36)
       .borderRadius(10)
       .backgroundColor('#14477EFF')
+      .margin({ top: 2 })
 
-      Column({ space: 3 }) {
+      Column({ space: 5 }) {
         Row({ space: 6 }) {
           Text(provider.name)
             .fontSize(14)
@@ -1696,7 +1698,25 @@ export struct ConfigurationPage {
             .borderRadius(8)
             .backgroundColor($r('app.color.button_container_background'))
             .maxLines(1)
+          Blank()
+          if (provider.vehicleType === 'HTTP') {
+            if (this.updatingProviderName === provider.name || this.refreshingProviders) {
+              LoadingProgress().width(15).height(15).color($r('app.color.brand_text'))
+                .margin({ right: 2 })
+            } else {
+              SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                .fontSize(15)
+                .fontColor([this.updatingProviderName.length === 0 && !this.refreshingProviders
+                  ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')])
+                .padding({ left: 8, right: 2, top: 4, bottom: 4 })
+                .accessibilityText($r('app.string.config_update'))
+                .onClick(() => {
+                  void this.updateExternalProvider(provider);
+                })
+            }
+          }
         }
+        .width('100%')
         .alignItems(VerticalAlign.Center)
 
         Text(provider.updatedAt > 0
@@ -1704,57 +1724,45 @@ export struct ConfigurationPage {
           : provider.vehicleType)
           .fontSize(11)
           .fontColor($r('sys.color.font_tertiary'))
+          .width('100%')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+        if (provider.totalBytes > 0) {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Start }) {
+              Row()
+                .width('100%')
+                .height(4)
+                .borderRadius(2)
+                .backgroundColor($r('app.color.button_container_background'))
+              Row()
+                .width(Math.max(2, Math.min(100, Math.round(100 * provider.usedBytes / provider.totalBytes))) + '%')
+                .height(4)
+                .borderRadius(2)
+                .backgroundColor(provider.usedBytes / provider.totalBytes > 0.85
+                  ? $r('app.color.error') : $r('app.color.brand'))
+            }
+            .layoutWeight(1)
+            .height(4)
+
+            Text(this.formatTrafficBytes(provider.usedBytes) + ' / ' + this.formatTrafficBytes(provider.totalBytes))
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 2 })
+        }
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
-
-      if (provider.totalBytes > 0) {
-        Column({ space: 4 }) {
-          Text(this.formatTrafficBytes(provider.usedBytes) + ' / ' + this.formatTrafficBytes(provider.totalBytes))
-            .fontSize(11)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-          Stack({ alignContent: Alignment.Start }) {
-            Row()
-              .width(68)
-              .height(3)
-              .borderRadius(2)
-              .backgroundColor($r('app.color.button_container_background'))
-            Row()
-              .width(Math.max(4, Math.min(68, Math.round(68 * provider.usedBytes / provider.totalBytes))))
-              .height(3)
-              .borderRadius(2)
-              .backgroundColor(provider.usedBytes / provider.totalBytes > 0.85
-                ? $r('app.color.error') : $r('app.color.brand'))
-          }
-          .width(68)
-          .height(3)
-        }
-        .alignItems(HorizontalAlign.End)
-      }
-
-      if (provider.vehicleType === 'HTTP') {
-        if (this.updatingProviderName === provider.name) {
-          LoadingProgress().width(15).height(15).color($r('app.color.brand_text'))
-        } else {
-          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-            .fontSize(15)
-            .fontColor([this.updatingProviderName.length === 0 && !this.refreshingProviders
-              ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')])
-            .padding({ left: 6, right: 4, top: 6, bottom: 6 })
-            .accessibilityText($r('app.string.config_update'))
-            .onClick(() => {
-              void this.updateExternalProvider(provider);
-            })
-        }
-      }
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
+    .alignItems(VerticalAlign.Top)
   }
 
   @Builder
