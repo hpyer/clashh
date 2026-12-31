@@ -25,6 +25,14 @@
       "value": "Updated provider %s"
     },
     {
+      "name": "config_providers_updated",
+      "value": "Refreshed all proxy providers"
+    },
+    {
+      "name": "config_providers_update_partial",
+      "value": "Updated %d providers, %d failed"
+    },
+    {
       "name": "config_provider_update_failed",
       "value": "Failed to update provider: %s"
     },

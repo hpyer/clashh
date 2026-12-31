@@ -156,6 +156,7 @@ export struct ConfigurationPage {
     ++this.refreshEpoch;
     ++this.providerUpdateEpoch;
     this.updatingProviderName = '';
+    this.refreshingProviders = false;
     this.stopTrafficUpdates();
   }
 
@@ -172,6 +173,7 @@ export struct ConfigurationPage {
     ++this.refreshEpoch;
     ++this.providerUpdateEpoch;
     this.updatingProviderName = '';
+    this.refreshingProviders = false;
     if (this.active && this.appForeground) {
       this.startTrafficUpdates();
       void this.refresh();
@@ -184,6 +186,7 @@ export struct ConfigurationPage {
     ++this.refreshEpoch;
     ++this.providerUpdateEpoch;
     this.updatingProviderName = '';
+    this.refreshingProviders = false;
     if (this.pageAlive && this.active && this.appForeground) {
       this.startTrafficUpdates();
       void this.refresh();
@@ -209,6 +212,7 @@ export struct ConfigurationPage {
       if (this.currentUid !== data.current) {
         ++this.providerUpdateEpoch;
         this.updatingProviderName = '';
+        this.refreshingProviders = false;
       }
       this.currentUid = data.current;
       this.loadError = '';
@@ -417,7 +421,8 @@ export struct ConfigurationPage {
 
   /** 手动刷新单个外部 HTTP 代理供应商（调用内核 UpdateProvider 并防过期回调串扰）。 */
   private async updateExternalProvider(provider: ProxyProviderItem): Promise<void> {
-    if (provider.vehicleType !== 'HTTP' || this.updatingProviderName.length > 0 || !this.pageAlive || !this.active) {
+    if (provider.vehicleType !== 'HTTP' || this.refreshingProviders ||
+      this.updatingProviderName.length > 0 || !this.pageAlive || !this.active) {
       return;
     }
     if (this.client.getState() !== ClashClientState.Connected) {
@@ -452,6 +457,72 @@ export struct ConfigurationPage {
     }
   }
 
+  /** 统一刷新全部代理供应商：内核已连接时更新所有 HTTP 供应商并重查列表，未连接时刷新配额或提示内核未就绪。 */
+  private async refreshAllProviders(): Promise<void> {
+    if (this.refreshingProviders || this.updatingProviderName.length > 0 ||
+      this.currentUid.length === 0 || !this.pageAlive || !this.active) {
+      return;
+    }
+    const updateEpoch = ++this.providerUpdateEpoch;
+    const profileUid = this.currentUid;
+    this.refreshingProviders = true;
+    try {
+      if (this.client.getState() !== ClashClientState.Connected) {
+        const refreshedQuota = await this.loadProviders(this.refreshEpoch, profileUid, true, false);
+        if (!this.pageAlive || !this.active || !this.appForeground ||
+          updateEpoch !== this.providerUpdateEpoch || profileUid !== this.currentUid) {
+          return;
+        }
+        if (refreshedQuota) {
+          this.toast(I18n.t('config_providers_updated'));
+        } else {
+          this.toast(I18n.t('config_provider_core_unavailable'));
+        }
+        return;
+      }
+
+      const httpProviders = this.providers.filter((item: ProxyProviderItem) => item.vehicleType === 'HTTP');
+      let succeeded = 0;
+      let failed = 0;
+      let lastError = '';
+      for (let i = 0; i < httpProviders.length; i++) {
+        if (!this.pageAlive || !this.active || !this.appForeground ||
+          updateEpoch !== this.providerUpdateEpoch || profileUid !== this.currentUid) {
+          return;
+        }
+        try {
+          await this.client.request(RpcMethod.UpdateProvider, [httpProviders[i].name], 20000);
+          succeeded++;
+        } catch (e) {
+          failed++;
+          lastError = (e as Error).message;
+        }
+      }
+      if (!this.pageAlive || !this.active || !this.appForeground ||
+        updateEpoch !== this.providerUpdateEpoch || profileUid !== this.currentUid) {
+        return;
+      }
+      await this.loadProviders(this.refreshEpoch, profileUid, true, false);
+      if (!this.pageAlive || !this.active || !this.appForeground ||
+        updateEpoch !== this.providerUpdateEpoch || profileUid !== this.currentUid) {
+        return;
+      }
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      void refreshAllCards(context, false);
+      if (httpProviders.length === 0 || failed === 0) {
+        this.toast(I18n.t('config_providers_updated'));
+      } else if (succeeded > 0) {
+        this.toast(I18n.t('config_providers_update_partial', succeeded, failed));
+      } else {
+        this.toast(I18n.t('config_provider_update_failed', lastError));
+      }
+    } finally {
+      if (updateEpoch === this.providerUpdateEpoch) {
+        this.refreshingProviders = false;
+      }
+    }
+  }
+
   private async statProviderMtime(filePath: string): Promise<number> {
     try {
       const stat = await fileIo.stat(filePath);
@@ -469,10 +540,11 @@ export struct ConfigurationPage {
     context: common.UIAbilityContext,
     currentUid: string,
     tasks: PendingProviderQuotaTask[],
-    forceQuotaRefresh: boolean
-  ): Promise<void> {
-    if (tasks.length === 0) return;
-    this.refreshingProviders = true;
+    forceQuotaRefresh: boolean,
+    manageRefreshState: boolean = true
+  ): Promise<boolean> {
+    if (tasks.length === 0) return false;
+    if (manageRefreshState) this.refreshingProviders = true;
     const concurrency = Math.min(4, tasks.length);
     let cursor = 0;
     let updatedAny = false;
@@ -508,17 +580,19 @@ export struct ConfigurationPage {
       if (updatedAny && this.pageAlive && epoch === this.refreshEpoch) {
         this.persistProviderCache(context, currentUid, this.providers);
       }
+      return updatedAny;
     } finally {
-      if (this.pageAlive && epoch === this.refreshEpoch) {
+      if (manageRefreshState && this.pageAlive && epoch === this.refreshEpoch) {
         this.refreshingProviders = false;
       }
     }
   }
 
-  private async loadProviders(epoch: number, currentUid: string, forceQuotaRefresh: boolean = false): Promise<void> {
+  private async loadProviders(epoch: number, currentUid: string, forceQuotaRefresh: boolean = false,
+    manageRefreshState: boolean = true): Promise<boolean> {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     await this.ensureProviderCacheLoaded(context);
-    if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+    if (!this.pageAlive || epoch !== this.refreshEpoch) return false;
 
     // 1. 先从本地磁盘缓存秒开供应商列表与流量，避免重启后空屏或等待内核/网络。
     if (this.providers.length === 0 || this.providerCacheProfileUid !== currentUid) {
@@ -531,7 +605,7 @@ export struct ConfigurationPage {
     if (this.client.getState() !== ClashClientState.Connected) {
       if (forceQuotaRefresh && this.providers.length > 0) {
         const metaMap = await this.readProviderYamlMeta(currentUid);
-        if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+        if (!this.pageAlive || epoch !== this.refreshEpoch) return false;
         const tasks: PendingProviderQuotaTask[] = [];
         for (let i = 0; i < this.providers.length; i++) {
           const meta = metaMap.get(this.providers[i].name);
@@ -539,9 +613,9 @@ export struct ConfigurationPage {
             tasks.push({ cacheKey: currentUid + ':' + this.providers[i].name, name: this.providers[i].name, url: meta.url });
           }
         }
-        await this.runQuotaRefreshTasks(epoch, context, currentUid, tasks, true);
+        return await this.runQuotaRefreshTasks(epoch, context, currentUid, tasks, true, manageRefreshState);
       }
-      return;
+      return false;
     }
 
     try {
@@ -631,7 +705,7 @@ export struct ConfigurationPage {
           }
         }
       }
-      if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+      if (!this.pageAlive || epoch !== this.refreshEpoch) return false;
       items.sort((a: ProxyProviderItem, b: ProxyProviderItem) => a.name.localeCompare(b.name));
       this.providers = items;
       this.providerCacheProfileUid = currentUid;
@@ -639,10 +713,12 @@ export struct ConfigurationPage {
 
       // 并发补全缺失或超过 TTL 的 HTTP 供应商流量（不阻塞列表首屏渲染）。
       if (pendingQuotaTasks.length > 0) {
-        await this.runQuotaRefreshTasks(epoch, context, currentUid, pendingQuotaTasks, forceQuotaRefresh);
+        await this.runQuotaRefreshTasks(epoch, context, currentUid, pendingQuotaTasks, forceQuotaRefresh, manageRefreshState);
       }
+      return true;
     } catch (_) {
       // 内核查询失败时保留已展示的缓存列表，不清空成空白。
+      return false;
     }
   }
 
@@ -1316,17 +1392,16 @@ export struct ConfigurationPage {
                   .backgroundColor($r('app.color.button_container_background'))
                 Blank()
                 if (this.refreshingProviders) {
-                  LoadingProgress().width(14).height(14).color($r('app.color.brand_text'))
+                  LoadingProgress().width(16).height(16).color($r('app.color.brand_text'))
+                    .margin({ right: 4 })
                 } else {
                   SymbolGlyph($r('sys.symbol.arrow_clockwise'))
                     .fontSize(15)
-                    .fontColor([$r('sys.color.font_secondary')])
-                    .padding({ left: 6, right: 2, top: 2, bottom: 2 })
+                    .fontColor([this.updatingProviderName.length === 0 ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')])
+                    .padding({ left: 8, right: 6, top: 6, bottom: 6 })
                     .accessibilityText($r('app.string.config_update'))
                     .onClick(() => {
-                      if (this.currentUid.length > 0 && !this.refreshingProviders) {
-                        void this.loadProviders(this.refreshEpoch, this.currentUid, true);
-                      }
+                      void this.refreshAllProviders();
                     })
                 }
               }
@@ -1667,8 +1742,9 @@ export struct ConfigurationPage {
         } else {
           SymbolGlyph($r('sys.symbol.arrow_clockwise'))
             .fontSize(15)
-            .fontColor([this.updatingProviderName.length === 0 ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')])
-            .padding({ left: 4, right: 2, top: 4, bottom: 4 })
+            .fontColor([this.updatingProviderName.length === 0 && !this.refreshingProviders
+              ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')])
+            .padding({ left: 6, right: 4, top: 6, bottom: 6 })
             .accessibilityText($r('app.string.config_update'))
             .onClick(() => {
               void this.updateExternalProvider(provider);

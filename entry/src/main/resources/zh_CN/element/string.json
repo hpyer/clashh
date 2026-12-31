@@ -25,6 +25,14 @@
       "value": "已更新供应商 %s"
     },
     {
+      "name": "config_providers_updated",
+      "value": "已刷新全部代理供应商"
+    },
+    {
+      "name": "config_providers_update_partial",
+      "value": "已更新 %d 个供应商，%d 个失败"
+    },
+    {
       "name": "config_provider_update_failed",
       "value": "更新供应商失败：%s"
     },

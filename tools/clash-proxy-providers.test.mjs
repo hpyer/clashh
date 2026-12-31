@@ -48,6 +48,9 @@ test('ConfigurationPage guards manual HTTP provider updates against tab/profile/
   assert.match(src, /providerUpdateEpoch/);
   assert.match(src, /updateEpoch !== this\.providerUpdateEpoch \|\| profileUid !== this\.currentUid/);
   assert.match(src, /config_provider_updated/);
+  assert.match(src, /config_providers_updated/);
+  assert.match(src, /config_providers_update_partial/);
+  assert.match(src, /refreshAllProviders\(\)/);
   assert.match(src, /config_provider_update_failed/);
   assert.match(src, /config_provider_core_unavailable/);
 });
