@@ -1897,6 +1897,26 @@
       "value": "应用"
     },
     {
+      "name": "tools_group_kernel",
+      "value": "内核信息"
+    },
+    {
+      "name": "tools_kernel_running",
+      "value": "运行中"
+    },
+    {
+      "name": "tools_kernel_idle",
+      "value": "未运行"
+    },
+    {
+      "name": "tools_kernel_memory",
+      "value": "内存占用 %s MB"
+    },
+    {
+      "name": "tools_kernel_idle_hint",
+      "value": "连接或启动后读取版本与内存"
+    },
+    {
       "name": "tools_group_diagnostics",
       "value": "诊断"
     },

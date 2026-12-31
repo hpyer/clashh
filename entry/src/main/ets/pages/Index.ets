@@ -29,6 +29,7 @@ const DOCK_MIN_ITEM_WIDTH = 44;
 
 // Register before either page binds the preference. Never opt in on upgrade.
 PersistentStorage.persistProp('ClashH.autoCheckExitIp', false);
+PersistentStorage.persistProp('ClashH.coreVersion', '');
 
 @Entry
 @Component
@@ -218,6 +219,7 @@ struct Index {
           .hitTestBehavior(this.currentIndex === TAB_CONNECTIONS ? HitTestMode.Default : HitTestMode.None)
           .opacity(this.paintedIndex === TAB_CONNECTIONS ? 1 : 0)
         MorePage({
+          active: this.currentIndex === TAB_TOOLS,
           dockClearance: this.dockClearance(),
           onDestinationVisibilityChanged: (visible: boolean) => { this.toolDestinationVisible = visible; }
         })

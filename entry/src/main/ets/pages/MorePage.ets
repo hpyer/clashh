@@ -9,6 +9,7 @@
 
 import { PageFade } from '../common/PageTransition';
 import { immersiveRootTitle, observeDestinationVisibility, ROOT_TITLE_HEIGHT } from '../common/ImmersiveDestinationTitle';
+import { ClashClient, ClashClientState, I18n, RpcMethod } from 'proxy_core';
 import { DiagnosticsPage } from './DiagnosticsPage';
 import { LogsPage } from './LogsPage';
 import { RequestsPage } from './RequestsPage';
@@ -36,9 +37,20 @@ interface MoreGroup {
   items: MoreItem[];
 }
 
+interface KernelVersionPayload {
+  version?: string;
+}
+
+interface KernelMemoryPayload {
+  inuse?: number;
+}
+
 @Component
 export struct MorePage {
   @StorageLink('currentWidthBreakpoint') widthBp: number = 1;
+  @StorageLink('ClashH.appForeground') @Watch('onVisibilityChanged') appForeground: boolean = true;
+  @StorageLink('ClashH.coreVersion') coreVersion: string = '';
+  @Prop @Watch('onVisibilityChanged') active: boolean = false;
   @State private scrollInsets: ScrollInsets = { top: 0, bottom: 0 };
   private readonly edgeToEdge = new EdgeToEdgeScroll((insets: ScrollInsets): void => { this.scrollInsets = insets; });
   @Prop dockClearance: number = 0;
@@ -46,6 +58,12 @@ export struct MorePage {
   @State private pageFade: PageFade = new PageFade();
   private pathStack: NavPathStack = new NavPathStack();
   onDestinationVisibilityChanged: (visible: boolean) => void = () => {};
+  private readonly client: ClashClient = ClashClient.getInstance();
+  @State private kernelRunning: boolean = false;
+  @State private kernelMemoryMb: number = -1;
+  @State private refreshingKernel: boolean = false;
+  private pageAlive: boolean = false;
+  private kernelEpoch: number = 0;
 
   private groups: MoreGroup[] = [
     {
@@ -70,7 +88,89 @@ export struct MorePage {
   ];
 
   aboutToAppear(): void {
+    this.pageAlive = true;
     observeDestinationVisibility(this.pathStack, this.onDestinationVisibilityChanged);
+    if (this.active && this.appForeground) {
+      void this.refreshKernelInfo();
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.pageAlive = false;
+    ++this.kernelEpoch;
+    this.refreshingKernel = false;
+  }
+
+  private onVisibilityChanged(): void {
+    if (this.pageAlive && this.active && this.appForeground) {
+      void this.refreshKernelInfo();
+    } else {
+      ++this.kernelEpoch;
+      this.refreshingKernel = false;
+    }
+  }
+
+  private async refreshKernelInfo(): Promise<void> {
+    if (!this.pageAlive || this.refreshingKernel) return;
+    const epoch = ++this.kernelEpoch;
+    if (this.client.getState() !== ClashClientState.Connected) {
+      this.kernelRunning = false;
+      this.kernelMemoryMb = -1;
+      return;
+    }
+    this.refreshingKernel = true;
+    try {
+      const results = await Promise.allSettled([
+        this.client.request(RpcMethod.GetVersion, [], 3000),
+        this.client.request(RpcMethod.GetMemory, [], 3000)
+      ]);
+      if (!this.pageAlive || epoch !== this.kernelEpoch) return;
+      let anySuccess = false;
+      const versionRes = results[0];
+      if (versionRes.status === 'fulfilled') {
+        anySuccess = true;
+        try {
+          const parsed = JSON.parse(versionRes.value) as KernelVersionPayload;
+          if (typeof parsed.version === 'string' && parsed.version.trim().length > 0) {
+            this.coreVersion = parsed.version.trim();
+          }
+        } catch (_) {
+          // 忽略异常格式，保留已有版本。
+        }
+      }
+      const memoryRes = results[1];
+      if (memoryRes.status === 'fulfilled') {
+        anySuccess = true;
+        try {
+          const parsed = JSON.parse(memoryRes.value) as KernelMemoryPayload;
+          this.kernelMemoryMb = typeof parsed.inuse === 'number' && Number.isFinite(parsed.inuse) && parsed.inuse >= 0
+            ? parsed.inuse : -1;
+        } catch (_) {
+          this.kernelMemoryMb = -1;
+        }
+      } else {
+        this.kernelMemoryMb = -1;
+      }
+      this.kernelRunning = anySuccess;
+    } finally {
+      if (this.pageAlive && epoch === this.kernelEpoch) {
+        this.refreshingKernel = false;
+      }
+    }
+  }
+
+  private kernelTitleText(): string {
+    return this.coreVersion.length > 0 ? this.coreVersion : 'mihomo';
+  }
+
+  private kernelSubtitleText(): string {
+    if (this.kernelRunning && this.kernelMemoryMb >= 0) {
+      return I18n.t('tools_kernel_memory', this.kernelMemoryMb.toFixed(1));
+    }
+    if (this.coreVersion.length === 0) {
+      return I18n.t('tools_kernel_idle_hint');
+    }
+    return this.kernelRunning ? I18n.t('tools_kernel_running') : I18n.t('tools_kernel_idle_hint');
   }
 
   build() {
@@ -95,6 +195,7 @@ export struct MorePage {
     Stack({ alignContent: Alignment.Top }) {
       Scroll() {
         Column({ space: 14 }) {
+          this.KernelInfoSection()
           ForEach(this.groups, (group: MoreGroup) => {
             Column({ space: 8 }) {
               Text(group.title)
@@ -161,6 +262,79 @@ export struct MorePage {
     } else if (name === 'about') {
       AboutPage({ pageOpacity: this.pageFade.opacityFor(name) })
     }
+  }
+
+  @Builder
+  private KernelInfoSection() {
+    Column({ space: 8 }) {
+      Text($r('app.string.tools_group_kernel'))
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.font_secondary'))
+        .width('100%')
+        .padding({ left: 6 })
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.network_acceleration'))
+            .fontSize(18)
+            .fontColor([this.kernelRunning ? $r('app.color.brand') : $r('sys.color.font_tertiary')])
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(10)
+        .backgroundColor(this.kernelRunning ? '#14477EFF' : $r('app.color.button_container_background'))
+
+        Column({ space: 3 }) {
+          Row({ space: 6 }) {
+            Text(this.kernelTitleText())
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .flexShrink(1)
+            Text(this.kernelRunning ? $r('app.string.tools_kernel_running') : $r('app.string.tools_kernel_idle'))
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.kernelRunning ? $r('app.color.success') : $r('sys.color.font_tertiary'))
+              .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+              .borderRadius(8)
+              .backgroundColor(this.kernelRunning ? '#1628C76F' : $r('app.color.button_container_background'))
+              .maxLines(1)
+          }
+          .alignItems(VerticalAlign.Center)
+
+          Text(this.kernelSubtitleText())
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        if (this.refreshingKernel) {
+          LoadingProgress().width(15).height(15).color($r('app.color.brand_text'))
+            .margin({ right: 2 })
+        } else {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(15)
+            .fontColor([$r('sys.color.font_secondary')])
+            .padding({ left: 8, right: 2, top: 6, bottom: 6 })
+            .accessibilityText($r('app.string.config_update'))
+        }
+      }
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .width('100%')
+      .backgroundColor($r('sys.color.comp_background_primary'))
+      .borderRadius(16)
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        void this.refreshKernelInfo();
+      })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder

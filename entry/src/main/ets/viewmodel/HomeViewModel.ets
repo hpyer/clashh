@@ -1,7 +1,7 @@
 // HomeViewModel：首页数据模型
 // 通过 ClashClient（RPC）与内核通信，轮询流量、节点状态
 
-import { ClashClient, ClashClientState, RpcMethod } from 'proxy_core';
+import { AppState, ClashClient, ClashClientState, RpcMethod } from 'proxy_core';
 import { common } from '@kit.AbilityKit';
 import { ProfileRepository, ProfileStoreData } from '../service/ProfileRepository';
 import { TrafficSessionService } from '../service/TrafficSessionService';
@@ -275,6 +275,13 @@ export class HomeViewModel {
       const version = JSON.parse(versionRaw) as VersionResponse;
       const proxies = JSON.parse(proxiesRaw) as ProxiesResponse;
       const currentNode = this.findCurrentNode(proxies);
+      if (typeof version.version === 'string' && version.version.length > 0) {
+        try {
+          AppState.setCoreVersion(version.version);
+        } catch (_) {
+          // 宿主单测无 ArkUI AppStorage 时忽略持久化。
+        }
+      }
       this.infoCache.applySuccess(currentNode, version.version, now);
     } catch (e) {
       console.warn('[HomeViewModel] 节点/版本信息暂不可用: ' + (e as Error).message);
