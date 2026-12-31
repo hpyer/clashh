@@ -620,7 +620,7 @@ export struct ConfigurationPage {
 
     try {
       const raw = await this.client.request(RpcMethod.QueryProviders, [], 5000);
-      if (!this.pageAlive || epoch !== this.refreshEpoch) return;
+      if (!this.pageAlive || epoch !== this.refreshEpoch) return false;
       const parsed: Object | null = JSON.parse(raw) as Object | null;
       const items: ProxyProviderItem[] = [];
       const pushIfExternal = (entry: RawProviderPayload): void => {
