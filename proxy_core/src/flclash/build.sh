@@ -7,7 +7,7 @@
 # 便于对照回溯；源码与 Go module 不同，产物不能与历史二进制字节一致，也无法复现它：
 #   GOOS=openharmony GOARCH=arm64 CGO_ENABLED=1
 #   -buildmode=c-shared -tags "ohos with_gvisor" -gcflags="all=-N -l"
-#   不裁剪符号（-trimpath / -s -w 均不添加），CGO 使用 OHOS NDK clang 与 sysroot。
+#   使用 -trimpath 和 -buildvcs=false 去除本机路径和工作区状态，保留调试符号。CGO 使用 OHOS NDK clang 与 sysroot。
 #
 # 前置条件：
 #   1. DevEco Studio 自带的 OHOS NDK（含 sysroot 与 clang 工具链）
@@ -90,7 +90,7 @@ MihomoDir="$("$GO_OHOS" list -m -f '{{.Dir}}' github.com/metacubex/mihomo)"
 cp -R "$GVisorDir" "$OVERLAY_DIR/gvisor"
 cp -R "$SingTunDir" "$OVERLAY_DIR/sing-tun"
 cat > "$OVERLAY_DIR/go.work" <<EOF
-go 1.20
+go 1.25.0
 
 use "$SCRIPT_DIR"
 
@@ -104,7 +104,7 @@ SingTunWorkDir="$(GOWORK="$OVERLAY_DIR/go.work" "$GO_OHOS" list -m -f '{{.Dir}}'
 python3 "$SCRIPT_DIR/prepare_ohos_tun_overlay.py" "$GVisorWorkDir" "$SingTunWorkDir" "$OVERLAY_DIR" "$MihomoDir"
 
 # -tags "ohos with_gvisor" 与发行版预编译内核一致；-gcflags 亦保持一致以便对照回溯。
-GOWORK="$OVERLAY_DIR/go.work" "$GO_OHOS" build -overlay "$OVERLAY_DIR/overlay.json" -buildmode c-shared \
+GOTOOLCHAIN=local GOWORK="$OVERLAY_DIR/go.work" "$GO_OHOS" build -trimpath -buildvcs=false -overlay "$OVERLAY_DIR/overlay.json" -buildmode c-shared \
   -tags "ohos with_gvisor" \
   -gcflags "all=-N -l" \
   -ldflags "-X main.Version=$CORE_VERSION" \
